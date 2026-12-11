@@ -1,4 +1,4 @@
-const { app, BrowserWindow, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage } = require('electron');
+const { app, BrowserWindow, net, session, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage } = require('electron');
 const path = require('path'), fs = require('fs');
 const HOME = 'https://www.nodeseek.com/', MAC = process.platform === 'darwin';
 const own = u => { try { const x = new URL(u); return x.protocol === 'https:' && /^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(x.hostname); } catch { return false; } };
@@ -9,6 +9,37 @@ if (!app.requestSingleInstanceLock()) app.quit();
 app.setAppUserModelId('app.nodeseek.client.desktop');
 const stateFile = () => path.join(app.getPath('userData'), 'window.json');
 const cmd = c => { if (!win) create(); win.show(); win.webContents.send('nsx-cmd', c); };
+
+/* 加密直连（实验）：DoH + ECH，默认关闭。开关放在本地窗口里，网站打不开时也能进 */
+const netFile = () => path.join(app.getPath('userData'), 'network.json');
+const readNet = () => { try { const c = JSON.parse(fs.readFileSync(netFile(), 'utf8')); return { on: c.on === true && !!cleanDoh(c.doh), doh: cleanDoh(c.doh) || '' }; } catch { return { on: false, doh: '' }; } };
+function cleanDoh(u) { try { const x = new URL(String(u)); return x.protocol === 'https:' && !x.username && !x.password && String(u).length < 300 ? x.href : null; } catch { return null; } }
+async function applyNet(c) {
+  app.configureHostResolver(c.on ? { secureDnsMode: 'secure', secureDnsServers: [c.doh] } : { secureDnsMode: 'automatic', secureDnsServers: [] });
+  const s = session.defaultSession; await s.setProxy({ mode: c.on ? 'direct' : 'system' }); await s.clearHostResolverCache(); await s.closeAllConnections();
+}
+async function testNet(c) {
+  try {
+    const r = await session.defaultSession.fetch('https://www.nodeseek.com/cdn-cgi/trace', { signal: AbortSignal.timeout(15000), cache: 'no-store', credentials: 'omit' });
+    const sni = ((await r.text()).match(/^sni=(\w+)/m) || [])[1];
+    if (!c.on) return '已关闭加密直连，网络恢复为跟随系统。连接正常。';
+    return sni === 'encrypted' ? '✓ 连接成功，域名已加密（ECH 生效）。' : '连接成功，但 ECH 没有生效：这个 DoH 服务没有提供 NodeSeek 的 ECH 配置。';
+  } catch (e) { return (c.on ? '✗ 连接失败。请检查 DoH 地址，或关闭加密直连。' : '已关闭加密直连，但当前网络仍无法连接 NodeSeek。') + '\n' + e.message; }
+}
+let netWin;
+function openNet() {
+  if (netWin) return netWin.focus();
+  netWin = new BrowserWindow({ width: 520, height: 500, resizable: false, minimizable: false, maximizable: false, title: '网络设置', parent: MAC ? undefined : win || undefined, autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'network-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+  netWin.on('closed', () => { netWin = null; }); netWin.webContents.on('will-navigate', e => e.preventDefault()); netWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  netWin.loadFile(path.join(__dirname, 'network.html'));
+}
+const fromNet = e => { if (!netWin || e.sender !== netWin.webContents) throw new Error('拒绝访问'); };
+ipcMain.handle('net-get', e => { fromNet(e); return readNet(); });
+ipcMain.handle('net-set', async (e, c) => {
+  fromNet(e); const doh = cleanDoh(c.doh); if (c.on && !doh) throw new Error('请填写正确的 DoH 地址，以 https:// 开头');
+  const v = { on: !!c.on, doh: doh || '' }; fs.writeFileSync(netFile(), JSON.stringify(v)); await applyNet(v);
+  const msg = await testNet(v); if (win && /^(✓|连接成功|已关闭加密直连，网络)/.test(msg) && !own(win.webContents.getURL())) win.loadURL(HOME); return msg;
+});
 
 function create() {
   let st = {}; try { st = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { }
@@ -27,11 +58,11 @@ function create() {
     // 图床授权弹窗：nodeimage.com → nodeseek.com/connect
     if (/^https:\/\/(www\.)?nodeimage\.com\//.test(wc.getURL()) && own(url)) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 640, parent: win, titleBarStyle: 'default', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } } };
     if (own(url)) win.loadURL(url); else external(url); return { action: 'deny' }; });
-  wc.on('will-navigate', (e, url) => { if (!own(url)) { e.preventDefault(); external(url); } });
+  wc.on('will-navigate', (e, url) => { if (url === 'nsx://network') { e.preventDefault(); return openNet(); } if (!own(url)) { e.preventDefault(); external(url); } });
   wc.on('will-redirect', (e, url, inPlace, main) => { if (main && !own(url)) { e.preventDefault(); external(url); } });
   wc.on('did-fail-load', (_, code, desc, url, main) => {
     if (!main || code === -3) return;
-    const html = `<meta charset=utf-8><body style="font:16px -apple-system,'Microsoft YaHei UI',sans-serif;display:grid;place-content:center;height:100vh;margin:0;text-align:center;background:#f3f5f2;color:#1b211d"><h2>无法连接 NodeSeek</h2><p style="color:#6d766f">请检查网络或代理设置（${desc}）</p><a href="${HOME}" style="background:#1d8f50;color:#fff;text-decoration:none;border-radius:12px;padding:10px;font-weight:600">重试</a>`;
+    const html = `<meta charset=utf-8><body style="font:16px -apple-system,'Microsoft YaHei UI',sans-serif;display:grid;place-content:center;height:100vh;margin:0;text-align:center;background:#f3f5f2;color:#1b211d"><h2>无法连接 NodeSeek</h2><p style="color:#6d766f">请检查网络或代理设置（${desc}）</p><a href="${HOME}" style="background:#1d8f50;color:#fff;text-decoration:none;border-radius:12px;padding:10px;font-weight:600">重试</a><a href="nsx://network" style="margin-top:12px;color:#1d8f50;padding:8px">网络设置</a>`;
     win?.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   });
   wc.on('render-process-gone', (_, d) => { if (d.reason !== 'clean-exit') win?.reload(); });
@@ -54,25 +85,27 @@ async function imageHost(m) {
   if (m.type === 'img.key') { if (!/^[a-f0-9]{32,128}$/i.test(m.key || '')) throw new Error('API Key 格式不正确'); fs.writeFileSync(keyFile(), MAC ? m.key : safeStorage.encryptString(m.key), { mode: 0o600 }); return true; }
   const k = readKey(); if (!k) throw new Error('请先连接图床');
   let o = { headers: { 'X-API-Key': k }, signal: AbortSignal.timeout(120000) }, url = 'https://api.nodeimage.com/api/v1/images';
-  if (m.type === 'img.upload') { url = 'https://api.nodeimage.com/api/upload'; const f = new FormData(); f.append('image', new Blob([Buffer.from(String(m.data), 'base64')], { type: /^image\/[\w.+-]+$/.test(m.mime) ? m.mime : 'image/jpeg' }), /^[\w.-]+$/.test(m.name) ? m.name : 'image.jpg'); o = { ...o, method: 'POST', body: f }; }
-  const r = await fetch(url, o); return { status: r.status, body: await r.text() };
+  if (m.type === 'img.upload') { url = 'https://api.nodeimage.com/api/upload'; const bd = 'nsx' + Date.now() + Math.random().toString(36).slice(2), head = `--${bd}\r\nContent-Disposition: form-data; name="image"; filename="${/^[\w.-]+$/.test(m.name) ? m.name : 'image.jpg'}"\r\nContent-Type: ${/^image\/[\w.+-]+$/.test(m.mime) ? m.mime : 'image/jpeg'}\r\n\r\n`; o = { ...o, method: 'POST', headers: { ...o.headers, 'Content-Type': 'multipart/form-data; boundary=' + bd }, body: Buffer.concat([Buffer.from(head), Buffer.from(String(m.data), 'base64'), Buffer.from(`\r\n--${bd}--\r\n`)]) }; }
+  const r = await net.fetch(url, { ...o, credentials: 'omit' }); return { status: r.status, body: await r.text() };
 }
 ipcMain.on('nsx', (e, m) => {
   if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame || !own(e.senderFrame.url) || isMail(e.senderFrame.url)) return;
   if (/^img\./.test(m.type)) { const s = e.sender; imageHost(m).then(v => !s.isDestroyed() && s.send('nsx-reply', m.id, true, v), x => !s.isDestroyed() && s.send('nsx-reply', m.id, false, x.message)); return; }
   if (m.type === 'unread') { const n = Number(m.count) || 0; if (MAC) app.setBadgeCount(n); win.setTitle(n ? `(${n}) NodeSeek` : 'NodeSeek'); }
-  if (m.type === 'notify' && !win.isFocused()) { const n = new Notification({ title: String(m.title), body: String(m.body) }); n.on('click', () => { win.show(); win.focus(); }); n.show(); if (!MAC) win.flashFrame(true); }
+  if (m.type === 'notify' && !win.isFocused()) { const n = new Notification({ title: String(m.title), body: String(m.body) }); n.on('click', () => { if (!win) return; win.show(); win.focus(); if (Number.isSafeInteger(m.post)) win.webContents.send('nsx-cmd', 'open', m.post); }); n.show(); if (!MAC) win.flashFrame(true); }
   if (m.type === 'open') external(m.url);
+  if (m.type === 'network') openNet();
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 app.on('before-quit', () => { quitting = true; });
 app.on('activate', () => { if (win) win.show(); else create(); });
 app.on('window-all-closed', () => { if (!MAC) app.quit(); });
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  try { const c = readNet(); if (c.on) await applyNet(c); } catch { }
   const M = (label, accelerator, c) => ({ label, accelerator, click: () => cmd(c) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(MAC ? [{ label: 'NodeSeek', submenu: [{ role: 'about', label: '关于 NodeSeek' }, { type: 'separator' }, M('设置…', 'Cmd+,', 'settings'), { type: 'separator' }, { role: 'hide', label: '隐藏' }, { role: 'hideOthers', label: '隐藏其他' }, { type: 'separator' }, { role: 'quit', label: '退出 NodeSeek' }] }] : []),
-    { label: '文件', submenu: [M('发帖', 'CmdOrCtrl+N', 'compose'), M('搜索', 'CmdOrCtrl+K', 'search'), ...(MAC ? [] : [M('设置', 'Ctrl+,', 'settings'), { role: 'quit', label: '退出' }])] },
+    { label: '文件', submenu: [M('发帖', 'CmdOrCtrl+N', 'compose'), M('搜索', 'CmdOrCtrl+K', 'search'), { label: '网络设置…', click: openNet }, ...(MAC ? [] : [M('设置', 'Ctrl+,', 'settings'), { role: 'quit', label: '退出' }])] },
     { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] },
     { label: '显示', submenu: [M('刷新列表', 'CmdOrCtrl+R', 'refresh'), M('返回', 'CmdOrCtrl+[', 'back'), { label: '回到首页', accelerator: 'CmdOrCtrl+Shift+H', click: () => win?.loadURL(HOME) }, { role: 'forceReload', label: '重新载入' }, { type: 'separator' }, { role: 'zoomIn', label: '放大' }, { role: 'zoomOut', label: '缩小' }, { role: 'resetZoom', label: '实际大小' }, { role: 'togglefullscreen', label: '全屏' }] },
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'close', label: '关闭' }] }

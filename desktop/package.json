@@ -1,7 +1,7 @@
 {
   "name": "nodeseek-desktop",
   "productName": "NodeSeek",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "main": "main.js",
   "description": "NodeSeek 非官方桌面客户端",
@@ -16,6 +16,9 @@
     "files": [
       "main.js",
       "preload.js",
+      "network.html",
+      "network.js",
+      "network-preload.js",
       "build/icon.png"
     ],
     "directories": {

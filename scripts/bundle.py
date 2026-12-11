@@ -9,7 +9,7 @@ pre = """const { ipcRenderer } = require('electron');
 window.__NSX_PLATFORM = process.platform === 'darwin' ? 'mac' : 'windows';
 window.__nsxPost = m => ipcRenderer.send('nsx', m);
 ipcRenderer.on('nsx-reply', (_, id, ok, v) => window.__nsx && window.__nsx.reply(id, ok, v));
-ipcRenderer.on('nsx-cmd', (_, c) => { try { window.__nsx && window.__nsx[c] && window.__nsx[c](); } catch {} });
+ipcRenderer.on('nsx-cmd', (_, c, a) => { try { window.__nsx && window.__nsx[c] && window.__nsx[c](a); } catch {} });
 """
 (R/'desktop/preload.js').write_text(pre + js)
 print('bundled', len(js))

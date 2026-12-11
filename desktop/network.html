@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>网络设置</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f2;--card:#fff;--ink:#1b211d;--sub:#6d766f;--ac:#1d8f50;--on:#fff;--line:#dfe4de}
+@media(prefers-color-scheme:dark){:root{--bg:#101411;--card:#181d19;--ink:#e6ebe7;--sub:#939d96;--ac:#4fc388;--on:#08150d;--line:#2b332e}}
+*{box-sizing:border-box}body{margin:0;padding:22px;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei UI",sans-serif}
+h1{font-size:18px;margin:0 0 6px}p{margin:0 0 12px;color:var(--sub)}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+label.sw{display:flex;gap:10px;align-items:center;font-weight:600;cursor:pointer}input[type=checkbox]{width:18px;height:18px;accent-color:var(--ac)}
+.f{display:block;margin:14px 0 4px;font-weight:600}input[type=url]{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font:inherit;background:var(--bg);color:inherit}
+button{height:38px;padding:0 18px;border:0;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;background:var(--ac);color:var(--on)}button:disabled{opacity:.5}
+#out{margin-top:12px;min-height:22px;white-space:pre-wrap}small{color:var(--sub)}
+</style>
+<h1>加密直连（实验）</h1>
+<p>用加密 DNS（DoH）和 ECH 改善 NodeSeek 的连接，不经过任何代理服务器。效果取决于你的网络，不保证可用。</p>
+<div class="card">
+  <label class="sw"><input type="checkbox" id="on">启用加密直连</label>
+  <label class="f" for="doh">DoH 服务地址</label>
+  <input type="url" id="doh" placeholder="https://…/dns-query" spellcheck="false">
+  <small>需要自己填写支持 ECH 的 DoH 服务。该服务能看到你查询的域名，但看不到账号、密码和浏览内容。请选择你信任的服务。</small>
+  <div style="margin-top:14px"><button id="save">保存并测试</button></div>
+  <div id="out" role="status"></div>
+</div>
+<small>启用后软件不再使用系统代理。已经在用代理或 VPN 时不需要开启。</small>
+<script src="network.js"></script>
+</html>

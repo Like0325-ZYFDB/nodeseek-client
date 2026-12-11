@@ -1,0 +1,11 @@
+node_modules/
+dist/
+release/
+android/signing/
+android/assets/
+desktop/preload.js
+ios/NodeSeek/app.js
+ios/build/
+xcuserdata/
+.DS_Store
+__pycache__/

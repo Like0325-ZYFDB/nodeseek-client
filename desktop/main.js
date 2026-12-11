@@ -1,4 +1,4 @@
-const { app, BrowserWindow, net, session, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage } = require('electron');
+const { app, BrowserWindow, net, session, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage, screen } = require('electron');
 const path = require('path'), fs = require('fs');
 const HOME = 'https://www.nodeseek.com/', MAC = process.platform === 'darwin';
 const own = u => { try { const x = new URL(u); return x.protocol === 'https:' && /^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(x.hostname); } catch { return false; } };
@@ -8,6 +8,11 @@ let win, quitting = false;
 if (!app.requestSingleInstanceLock()) app.quit();
 app.setAppUserModelId('app.nodeseek.client.desktop');
 const stateFile = () => path.join(app.getPath('userData'), 'window.json');
+/* 界面缩放：Ctrl/⌘ +、-、0，Ctrl+滚轮，或设置里选；重启后保留 */
+const zoomFile = () => path.join(app.getPath('userData'), 'zoom.txt'), ZS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+let zoom = 1; try { const z = Number(fs.readFileSync(zoomFile(), 'utf8')); if (z >= 0.5 && z <= 3) zoom = z; } catch { }
+function setZoom(z) { if (!(z >= 0.5 && z <= 3)) return; zoom = z; if (win) { win.webContents.setZoomFactor(z); win.webContents.send('nsx-cmd', 'zoom', z); } try { fs.writeFileSync(zoomFile(), String(z)); } catch { } }
+const zoomStep = d => setZoom(d === 0 ? 1 : d > 0 ? ZS.find(x => x > zoom + 0.001) || zoom : [...ZS].reverse().find(x => x < zoom - 0.001) || zoom);
 const cmd = c => { if (!win) create(); win.show(); win.webContents.send('nsx-cmd', c); };
 
 /* 加密直连（实验）：DoH + ECH，默认关闭。开关放在本地窗口里，网站打不开时也能进 */
@@ -43,6 +48,8 @@ ipcMain.handle('net-set', async (e, c) => {
 
 function create() {
   let st = {}; try { st = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { }
+  if (st.x != null && !screen.getAllDisplays().some(d => { const a = d.workArea; return st.x < a.x + a.width - 80 && st.x + (st.width || 0) > a.x + 80 && st.y >= a.y - 20 && st.y < a.y + a.height - 80; })) { delete st.x; delete st.y; }
+  if (st.width || st.height) { const a = screen.getPrimaryDisplay().workAreaSize; st.width = Math.min(st.width || 1280, a.width); st.height = Math.min(st.height || 820, a.height); }
   win = new BrowserWindow({
     width: st.width || 1280, height: st.height || 820, x: st.x, y: st.y, minWidth: 420, minHeight: 560, title: 'NodeSeek', autoHideMenuBar: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#101411' : '#f3f5f2',
@@ -58,6 +65,9 @@ function create() {
     // 图床授权弹窗：nodeimage.com → nodeseek.com/connect
     if (/^https:\/\/(www\.)?nodeimage\.com\//.test(wc.getURL()) && own(url)) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 640, parent: win, titleBarStyle: 'default', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } } };
     if (own(url)) win.loadURL(url); else external(url); return { action: 'deny' }; });
+  wc.on('did-finish-load', () => { if (own(wc.getURL())) { wc.setZoomFactor(zoom); wc.send('nsx-cmd', 'zoom', zoom); } });
+  wc.on('zoom-changed', (_, d) => zoomStep(d === 'in' ? 1 : -1));
+  wc.on('before-input-event', (e, i) => { if (i.type !== 'keyDown' || !(MAC ? i.meta : i.control) || i.alt) return; const d = { '=': 1, '+': 1, '-': -1, '_': -1, '0': 0 }[i.key]; if (d !== undefined && !(i.key === '0' && i.shift)) { e.preventDefault(); zoomStep(d); } });
   wc.on('will-navigate', (e, url) => { if (url === 'nsx://network') { e.preventDefault(); return openNet(); } if (!own(url)) { e.preventDefault(); external(url); } });
   wc.on('will-redirect', (e, url, inPlace, main) => { if (main && !own(url)) { e.preventDefault(); external(url); } });
   wc.on('did-fail-load', (_, code, desc, url, main) => {
@@ -95,6 +105,7 @@ ipcMain.on('nsx', (e, m) => {
   if (m.type === 'notify' && !win.isFocused()) { const n = new Notification({ title: String(m.title), body: String(m.body) }); n.on('click', () => { if (!win) return; win.show(); win.focus(); if (Number.isSafeInteger(m.post)) win.webContents.send('nsx-cmd', 'open', m.post); }); n.show(); if (!MAC) win.flashFrame(true); }
   if (m.type === 'open') external(m.url);
   if (m.type === 'network') openNet();
+  if (m.type === 'zoom') setZoom(ZS.includes(Number(m.v)) ? Number(m.v) : 1);
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 app.on('before-quit', () => { quitting = true; });
@@ -107,7 +118,7 @@ app.whenReady().then(async () => {
     ...(MAC ? [{ label: 'NodeSeek', submenu: [{ role: 'about', label: '关于 NodeSeek' }, { type: 'separator' }, M('设置…', 'Cmd+,', 'settings'), { type: 'separator' }, { role: 'hide', label: '隐藏' }, { role: 'hideOthers', label: '隐藏其他' }, { type: 'separator' }, { role: 'quit', label: '退出 NodeSeek' }] }] : []),
     { label: '文件', submenu: [M('发帖', 'CmdOrCtrl+N', 'compose'), M('搜索', 'CmdOrCtrl+K', 'search'), { label: '网络设置…', click: openNet }, ...(MAC ? [] : [M('设置', 'Ctrl+,', 'settings'), { role: 'quit', label: '退出' }])] },
     { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] },
-    { label: '显示', submenu: [M('刷新列表', 'CmdOrCtrl+R', 'refresh'), M('返回', 'CmdOrCtrl+[', 'back'), { label: '回到首页', accelerator: 'CmdOrCtrl+Shift+H', click: () => win?.loadURL(HOME) }, { role: 'forceReload', label: '重新载入' }, { type: 'separator' }, { role: 'zoomIn', label: '放大' }, { role: 'zoomOut', label: '缩小' }, { role: 'resetZoom', label: '实际大小' }, { role: 'togglefullscreen', label: '全屏' }] },
+    { label: '显示', submenu: [M('刷新列表', 'CmdOrCtrl+R', 'refresh'), M('返回', 'CmdOrCtrl+[', 'back'), { label: '回到首页', accelerator: 'CmdOrCtrl+Shift+H', click: () => win?.loadURL(HOME) }, { role: 'forceReload', label: '重新载入' }, { type: 'separator' }, { label: '放大', accelerator: 'CmdOrCtrl+Plus', click: () => zoomStep(1) }, { label: '缩小', accelerator: 'CmdOrCtrl+-', click: () => zoomStep(-1) }, { label: '实际大小', accelerator: 'CmdOrCtrl+0', click: () => zoomStep(0) }, { role: 'togglefullscreen', label: '全屏' }] },
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'close', label: '关闭' }] }
   ]));
   create();

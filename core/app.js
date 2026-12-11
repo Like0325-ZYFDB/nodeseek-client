@@ -1,7 +1,8 @@
 (function () {
 'use strict';
 if (window.top !== window || window.__nsx || !/^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(location.hostname)) return;
-window.__nsx = { v: '1.2.0' };
+window.__nsx = { v: '1.2.1' };
+let ZOOM = 1; window.__nsx.zoom = z => { ZOOM = +z || 1; };
 const ON_IMG = /nodeimage\.com$/.test(location.hostname);
 const calls = new Map(); let callId = 0;
 window.__nsx.reply = (id, ok, val) => { const c = calls.get(id); if (!c) return; calls.delete(id); clearTimeout(c.t); if (ok) c.res(val); else c.rej(new Error(val || '操作失败')); };
@@ -222,7 +223,7 @@ function sheet(title, body, o = {}) {
   ov = overlay(el, '', o.canClose); return ov;
 }
 const ask = (title, text, ok = '确定') => new Promise(res => {
-  const ov = sheet(title, h('div', {}, h('p', { class: 'hint' }, text), h('div', { style: 'display:flex;gap:10px' }, btn('取消', () => { ov.close(); res(false); }, 'g big'), btn(ok, () => { ov.close(); res(true); }, 'big'))), { canClose: () => { res(false); } });
+  const ov = sheet(title, h('div', {}, h('p', { class: 'hint' }, text), h('div', { style: 'display:flex;gap:10px' }, btn('取消', () => { res(false); ov.close(true); }, 'g big'), btn(ok, () => { res(true); ov.close(true); }, 'big'))), { canClose: () => { res(false); } });
 });
 const menu = (title, items) => { const ov = sheet(title, h('div', { class: 'card f', style: 'margin:0' }, items.filter(Boolean).map(([i, t, fn]) => h('button', { class: 'li', onclick: () => { ov.close(); fn(); } }, ico(i), t)))); };
 async function copy(t) { try { await navigator.clipboard.writeText(t); } catch { const a = h('textarea', { value: t, style: 'position:fixed;opacity:0' }); root.append(a); a.select(); document.execCommand('copy'); a.remove(); } toast('已复制'); }
@@ -280,10 +281,24 @@ function content(el) { const d = h('div', { class: 'pc' }); for (const c of el?.
 const CO = { note: '笔记', tip: '提示', info: '信息', warning: '警告', caution: '注意', danger: '危险', important: '重要', success: '成功', question: '问题', quote: '引用' };
 function callouts(d) { for (const q of d.querySelectorAll('blockquote')) { const w = document.createTreeWalker(q, 4); let t; while ((t = w.nextNode()) && !t.data.trim()); const m = t?.data.match(/^\s*\[!(\w+)\][+-]?[ \t]*(.*)/); if (!m || !CO[m[1].toLowerCase()]) continue; t.data = t.data.slice(m[0].length).replace(/^\n/, ''); if (t.nextSibling?.tagName === 'BR') t.nextSibling.remove(); q.className = 'co ' + m[1].toLowerCase(); q.prepend(h('div', { class: 'cot' }, m[2] || CO[m[1].toLowerCase()])); } return d; }
 function lightbox(u, from) {
-  const all = from ? [...(from.closest('.thread') || from.closest('.pc')).querySelectorAll('.pc img:not(.sticker)')].map(x => x.src) : [u]; let i = Math.max(0, all.indexOf(u)), x0 = null; const im = h('img', { src: u, alt: '' }), n = h('span', { class: 'lbn' });
-  const show = d => { i = (i + d + all.length) % all.length; im.src = all[i]; n.textContent = all.length > 1 ? i + 1 + ' / ' + all.length : ''; };
+  const all = from ? [...(from.closest('.thread') || from.closest('.pc')).querySelectorAll('.pc img:not(.sticker)')].map(x => x.src) : [u]; let i = Math.max(0, all.indexOf(u)); const im = h('img', { src: u, alt: '', draggable: 'false' }), n = h('span', { class: 'lbn' });
+  // 缩放：双指捏合 / 双击 / 滚轮；放大后单指或鼠标拖动，未放大时左右滑切换
+  let z = 1, tx = 0, ty = 0, g = null, moved = false, lastTap = 0, tz = 0, ct = 0;
+  const apply = () => { im.style.transform = z > 1 ? `translate(${tx}px,${ty}px) scale(${z})` : ''; im.style.cursor = z > 1 ? 'grab' : ''; };
+  const zoomAt = (nz, cx, cy) => { nz = Math.min(6, Math.max(1, nz)); const r = o.getBoundingClientRect(), ox = cx - r.left - r.width / 2, oy = cy - r.top - r.height / 2; tx = ox - (ox - tx) * nz / z; ty = oy - (oy - ty) * nz / z; z = nz; if (z === 1) tx = ty = 0; apply(); };
+  const show = d => { i = (i + d + all.length) % all.length; im.src = all[i]; n.textContent = all.length > 1 ? i + 1 + ' / ' + all.length : ''; z = 1; tx = ty = 0; apply(); };
   const o = overlay([im, n, h('div', { class: 'lbt' }, all.length > 1 && ib('back', '上一张', () => show(-1)), all.length > 1 && ib('chev', '下一张', () => show(1)), ib('ext', '在浏览器打开', () => window.open(all[i], '_blank', 'noopener')), ib('x', '关闭', () => o.close()))], 'lb'); show(0);
-  im.addEventListener('click', () => o.close()); o.addEventListener('touchstart', e => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true }); o.addEventListener('touchend', e => { if (x0 == null || all.length < 2) return; const d = e.changedTouches[0].clientX - x0; if (Math.abs(d) > 50) show(d < 0 ? 1 : -1); });
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY), mid = t => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
+  o.addEventListener('touchstart', e => { const t = e.touches; if (t.length === 2) g = { pinch: dist(t), z, m: mid(t) }; else if (t.length === 1) { g = { x: t[0].clientX, y: t[0].clientY, tx, ty }; moved = false; } }, { passive: true });
+  o.addEventListener('touchmove', e => { const t = e.touches; if (!g || e.target.closest('.lbt')) return; e.preventDefault(); if (t.length === 2 && g.pinch) { const [mx, my] = mid(t); zoomAt(g.z * dist(t) / g.pinch, mx, my); moved = true; } else if (t.length === 1 && g.x != null) { const dx = t[0].clientX - g.x, dy = t[0].clientY - g.y; if (Math.abs(dx) + Math.abs(dy) > 8) moved = true; if (z > 1) { tx = g.tx + dx; ty = g.ty + dy; apply(); } } }, { passive: false });
+  o.addEventListener('touchend', e => { if (!g) return; if (g.x != null && !moved && e.target === im) { const now = Date.now(); if (now - lastTap < 300) { const c = e.changedTouches[0]; zoomAt(z > 1 ? 1 : 2.5, c.clientX, c.clientY); lastTap = 0; tz = now; clearTimeout(ct); } else lastTap = now; } else if (g.x != null && moved && z === 1 && all.length > 1) { const d = e.changedTouches[0].clientX - g.x; if (Math.abs(d) > 50) show(d < 0 ? 1 : -1); } if (!e.touches.length) g = null; else if (e.touches.length === 1) g = { x: e.touches[0].clientX, y: e.touches[0].clientY, tx, ty }; });
+  o.addEventListener('wheel', e => { e.preventDefault(); zoomAt(z * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); }, { passive: false });
+  let md = null; im.addEventListener('mousedown', e => { moved = false; if (z > 1) { md = { x: e.clientX, y: e.clientY, tx, ty }; moved = false; e.preventDefault(); } });
+  o.addEventListener('mousemove', e => { if (!md) return; const dx = e.clientX - md.x, dy = e.clientY - md.y; if (Math.abs(dx) + Math.abs(dy) > 4) moved = true; tx = md.tx + dx; ty = md.ty + dy; apply(); });
+  o.addEventListener('mouseup', () => { md = null; });
+  im.addEventListener('dblclick', e => { clearTimeout(ct); if (Date.now() - tz > 400) zoomAt(z > 1 ? 1 : 2.5, e.clientX, e.clientY); });
+  // 单击图片：未放大时关闭（等双击判定结束再关）
+  im.addEventListener('click', () => { if (moved || z > 1 || Date.now() - tz < 400) return; clearTimeout(ct); ct = setTimeout(() => { if (z === 1 && Date.now() - tz > 300) o.close(); }, 300); });
   o.next = show;
 }
 
@@ -673,7 +688,7 @@ function SettingsView() {
   const tog = k => { const b = h('button', { class: 'sw' + (S[k] ? ' on' : ''), role: 'switch', 'aria-checked': String(S[k]), onclick: () => { S[k] = !S[k]; saveS(); b.classList.toggle('on', S[k]); b.setAttribute('aria-checked', S[k]); } }); return b; };
   const imgLine = h('div'); const drawImg = () => imgLine.replaceChildren(imgOn ? li('img', 'NodeImage 图床', '已连接', () => menu('NodeImage 图床', [['grid', '查看上传历史', () => imgHistory()], ['x', '断开连接', async () => { await native('img.forget').catch(() => { }); imgOn = false; drawImg(); }]])) : li('img', 'NodeImage 图床', '未连接', () => connectImg())); drawImg(); refreshImg().then(drawImg);
   const fld = (k, ph) => h('textarea', { class: 'in', style: 'height:76px;padding:10px 14px;resize:none', placeholder: ph, value: S[k], oninput: e => { S[k] = e.target.value; saveS(); } });
-  const b = h('div', { class: 'scroll' }, h('div', { class: 'narrow' }, h('div', { class: 'card f' }, line('外观', seg([['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']], S.theme, v => { S.theme = v; saveS(); theme(); })), line('正文字号', seg([[14, '小'], [16, '标准'], [18, '大'], [20, '特大']], S.fs, v => { S.fs = v; saveS(); theme(); })), line('新消息提醒', sw)),
+  const b = h('div', { class: 'scroll' }, h('div', { class: 'narrow' }, h('div', { class: 'card f' }, line('外观', seg([['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']], S.theme, v => { S.theme = v; saveS(); theme(); })), line('正文字号', seg([[14, '小'], [16, '标准'], [18, '大'], [20, '特大']], S.fs, v => { S.fs = v; saveS(); theme(); })), (PLATFORM === 'mac' || PLATFORM === 'windows') && line('界面缩放', seg([[0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%']], ZOOM, v => post({ type: 'zoom', v }))), line('新消息提醒', sw)),
     h('div', { class: 'card f' }, line('上传前压缩图片并去除位置信息', tog('compress')), line('隐藏等级不够的帖子', tog('hideLock')), imgLine),
     h('div', { class: 'card' }, h('div', { style: 'font-weight:600;margin-bottom:8px' }, '屏蔽关键词'), fld('words', '标题包含这些词的帖子会隐藏，用空格分隔'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '屏蔽用户'), fld('users', '用户名，用空格分隔'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '关键词提醒'), fld('watch', '每行一个；同一行用空格隔开表示要同时包含。软件打开时，有新帖标题命中就会提醒'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '关键词高亮'), fld('hl', '每行一个，标题和正文里都会标出来'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '快捷回复'), fld('quick', '每行一条')),
     h('div', { class: 'card f' }, li('clock', '清除浏览记录', '', async () => { if (await ask('清除浏览记录', '已读标记、阅读位置和浏览历史会被清除，不影响你的账号。', '清除')) { reads.clear(); places.clear(); history_ = []; for (const k of ['reads', 'places', 'history']) localStorage.removeItem('nsx:' + k); roots.me = null; toast('已清除'); } }), (PLATFORM === 'mac' || PLATFORM === 'windows') && li('link', '网络设置', '加密直连（实验）', () => post({ type: 'network' })), li('globe', '打开官网版', '', () => openOfficial('/#official')), li('link', '备份设置', '复制到剪贴板', () => copy(JSON.stringify({ nodeseek: 1, settings: S }))), li('edit', '恢复设置', '', () => { const t = h('textarea', { class: 'in', style: 'height:130px;padding:12px' , placeholder: '粘贴备份内容' }); const q = sheet('恢复设置', h('div', { style: 'display:grid;gap:12px' }, t, btn('恢复', () => { try { const j = JSON.parse(t.value); if (j.nodeseek !== 1) throw 0; for (const k of Object.keys(S)) if (k in j.settings && typeof j.settings[k] === typeof S[k]) S[k] = j.settings[k]; saveS(); theme(); q.close(); toast('已恢复，重新打开软件后全部生效'); } catch { toast('备份内容不正确'); } }, 'big'))); }), REPO && li('refresh', '检查更新', 'v' + window.__nsx.v, async () => {

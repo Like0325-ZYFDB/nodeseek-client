@@ -1,7 +1,7 @@
 {
   "name": "nodeseek-desktop",
   "productName": "NodeSeek",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "main": "main.js",
   "description": "NodeSeek 非官方桌面客户端",

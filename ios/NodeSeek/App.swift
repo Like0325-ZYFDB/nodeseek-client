@@ -53,16 +53,26 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         stack.translatesAutoresizingMaskIntoConstraints = false; cover.addSubview(stack)
         NSLayoutConstraint.activate([
             web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor), web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            web.leadingAnchor.constraint(equalTo: view.leadingAnchor), web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             cover.topAnchor.constraint(equalTo: view.topAnchor), cover.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             cover.leadingAnchor.constraint(equalTo: view.leadingAnchor), cover.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             stack.centerXAnchor.constraint(equalTo: cover.centerXAnchor), stack.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
             stack.widthAnchor.constraint(lessThanOrEqualTo: cover.widthAnchor, multiplier: 0.8)
         ])
+        // 自己的界面铺满整屏；官网与邮箱页避开左右安全区（折叠屏状态列、横屏刘海）
+        edgeFull = [web.leadingAnchor.constraint(equalTo: view.leadingAnchor), web.trailingAnchor.constraint(equalTo: view.trailingAnchor)]
+        edgeSafe = [web.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor), web.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)]
+        setFull(true)
         if #available(iOS 27.1, *) { view.addInteraction(UIHingeInteraction { [weak self] _, _ in self?.sendRegions() }) }
         start()
     }
 
+    private var edgeFull: [NSLayoutConstraint] = [], edgeSafe: [NSLayoutConstraint] = []
+    private func setFull(_ on: Bool) {
+        NSLayoutConstraint.deactivate(on ? edgeSafe : edgeFull); NSLayoutConstraint.activate(on ? edgeFull : edgeSafe)
+    }
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
+        if w === web, let h = w.url?.host, !h.hasSuffix("nodeseek.com") { setFull(false) }
+    }
     private var lastRegions = ""
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); sendRegions() }
     /// 折叠屏（iPhone Duo）：把遮挡区与折痕区交给界面避让
@@ -89,6 +99,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         guard m.frameInfo.isMainFrame, Self.trusted(m.frameInfo.securityOrigin.host), m.webView === web, let d = m.body as? [String: Any], let type = d["type"] as? String else { return }
         switch type {
         case "ready": sendRegions(force: true); spinner.stopAnimating(); cover.isHidden = true
+        case "full": setFull(d["v"] as? Bool ?? true)
         case "theme":
             isDark = d["dark"] as? Bool ?? false
             let c = isDark ? UIColor(red: 0.094, green: 0.114, blue: 0.098, alpha: 1) : .white
@@ -108,6 +119,8 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         }
     }
     private static func trusted(_ h: String) -> Bool { ["nodeseek.com", "www.nodeseek.com", "nodeimage.com", "www.nodeimage.com"].contains(h) }
+    /// 论坛邮箱：可以在应用内打开，但不能使用原生桥
+    private static func isMail(_ h: String) -> Bool { h == "seek.li" || h.hasSuffix(".seek.li") }
     private func reply(_ id: Int, _ ok: Bool, _ value: Any) {
         web.callAsyncJavaScript("window.__nsx && window.__nsx.reply(id, ok, v)", arguments: ["id": id, "ok": ok, "v": value], in: nil, in: .page, completionHandler: nil)
     }
@@ -117,7 +130,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
 
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let u = a.request.url, a.targetFrame?.isMainFrame ?? false else { return decisionHandler(.allow) }
-        let h = u.host ?? "", own = Self.trusted(h)
+        let h = u.host ?? "", own = Self.trusted(h) || Self.isMail(h)
         if !own, a.navigationType == .linkActivated || !["http", "https", "about"].contains(u.scheme ?? "") { UIApplication.shared.open(u); return decisionHandler(.cancel) }
         decisionHandler(.allow)
     }
@@ -134,7 +147,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
                 vc.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak vc] _ in vc?.dismiss(animated: true) })
                 popup = vc; present(UINavigationController(rootViewController: vc), animated: true); return child
             }
-            if Self.trusted(u.host ?? "") { w.load(a.request) } else { UIApplication.shared.open(u) }
+            if Self.trusted(u.host ?? "") || Self.isMail(u.host ?? "") { w.load(a.request) } else { UIApplication.shared.open(u) }
         }
         return nil
     }

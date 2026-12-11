@@ -22,6 +22,8 @@ public class MainActivity extends Activity {
     private WebView web; private String js = ""; private ValueCallback<Uri[]> chooser; private Dialog popup; private volatile String currentHost = "";
     private final Handler main = new Handler(Looper.getMainLooper());
 
+    /** 论坛邮箱：可以在应用内打开，但不能使用原生桥 */
+    static boolean page(String host) { return own(host) || host != null && (host.equals("seek.li") || host.endsWith(".seek.li")); }
     static boolean own(String host) { return host != null && (host.equals("nodeseek.com") || host.equals("www.nodeseek.com") || host.equals("nodeimage.com") || host.equals("www.nodeimage.com")); }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -56,7 +58,7 @@ public class MainActivity extends Activity {
 
     private class Client extends WebViewClient {
         @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
-            Uri u = r.getUrl(); if (!r.isForMainFrame() || own(u.getHost()) && "https".equals(u.getScheme())) return false;
+            Uri u = r.getUrl(); if (!r.isForMainFrame() || page(u.getHost()) && "https".equals(u.getScheme())) return false;
             external(u); return true;
         }
         @Override public void onPageStarted(WebView w, String url, android.graphics.Bitmap f) { if (w == web) { String h = Uri.parse(url).getHost(); currentHost = h == null ? "" : h; inject(w); } }
@@ -68,7 +70,7 @@ public class MainActivity extends Activity {
         }
         @Override public boolean onRenderProcessGone(WebView w, RenderProcessGoneDetail d) { recreate(); return true; }
     }
-    private void inject(WebView w) { if (own(currentHost)) w.evaluateJavascript(js, null); }
+    private void inject(WebView w) { if (page(currentHost)) w.evaluateJavascript(js, null); }
     private void external(Uri u) { String s = u.getScheme(); if (!"https".equals(s) && !"http".equals(s) && !"mailto".equals(s)) return; try { startActivity(new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); } catch (ActivityNotFoundException ignored) { Toast.makeText(this, "没有可以打开链接的应用", Toast.LENGTH_SHORT).show(); } }
 
     private class Chrome extends WebChromeClient {
@@ -78,7 +80,7 @@ public class MainActivity extends Activity {
             if (img) { // 图床授权弹窗
                 popup = new Dialog(MainActivity.this, android.R.style.Theme_DeviceDefault_Light_NoActionBar); popup.setContentView(c); popup.setOnDismissListener(x -> c.destroy()); popup.show();
             } else c.setWebViewClient(new WebViewClient() { // 普通新窗口：交给系统浏览器
-                @Override public boolean shouldOverrideUrlLoading(WebView x, WebResourceRequest r) { Uri u = r.getUrl(); if (own(u.getHost())) web.loadUrl(u.toString()); else external(u); main.post(x::destroy); return true; }
+                @Override public boolean shouldOverrideUrlLoading(WebView x, WebResourceRequest r) { Uri u = r.getUrl(); if (page(u.getHost())) web.loadUrl(u.toString()); else external(u); main.post(x::destroy); return true; }
             });
             ((WebView.WebViewTransport) msg.obj).setWebView(c); msg.sendToTarget(); return true;
         }

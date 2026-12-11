@@ -1,7 +1,7 @@
 (function () {
 'use strict';
-if (window.top !== window || window.__nsx || !/^(www\.)?(nodeseek|nodeimage)\.com$/.test(location.hostname)) return;
-window.__nsx = { v: '1.0.0' };
+if (window.top !== window || window.__nsx || !/^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(location.hostname)) return;
+window.__nsx = { v: '1.1.0' };
 const ON_IMG = /nodeimage\.com$/.test(location.hostname);
 const calls = new Map(); let callId = 0;
 window.__nsx.reply = (id, ok, val) => { const c = calls.get(id); if (!c) return; calls.delete(id); clearTimeout(c.t); if (ok) c.res(val); else c.rej(new Error(val || '操作失败')); };
@@ -71,6 +71,22 @@ function post(msg) {
 }
 
 if (ON_IMG) return void imageConnect();
+if (/(^|\.)seek\.li$/.test(location.hostname)) return void mailPage();
+/* 论坛邮箱（官方 seek.li）：右侧边缘放一个可拖动的返回按钮 */
+function mailPage() {
+  const show = () => {
+    const holder = document.createElement('div'), r = holder.attachShadow({ mode: 'closed' }), b = document.createElement('button');
+    b.textContent = '‹ 论坛'; b.title = '返回论坛，可上下拖动'; b.setAttribute('aria-label', '返回论坛');
+    b.style.cssText = 'all:initial;position:fixed;right:env(safe-area-inset-right,0px);top:80%;z-index:2147483647;font:600 13px -apple-system,"PingFang SC","Microsoft YaHei UI",sans-serif;color:#fff;background:#1d8f50e6;padding:10px 10px 10px 13px;border-radius:18px 0 0 18px;box-shadow:0 3px 14px #0004;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none';
+    let y = null, moved = false;
+    b.addEventListener('pointerdown', e => { y = e.clientY - b.getBoundingClientRect().top; moved = false; b.setPointerCapture(e.pointerId); });
+    b.addEventListener('pointermove', e => { if (y == null) return; const t = e.clientY - y; if (!moved && Math.abs(t - b.getBoundingClientRect().top) < 5) return; moved = true; b.style.top = Math.max(8, Math.min(innerHeight - 50, t)) + 'px'; });
+    b.addEventListener('pointerup', () => { y = null; }); b.addEventListener('pointercancel', () => { y = null; });
+    b.addEventListener('click', () => { if (!moved) location.assign('https://www.nodeseek.com/'); });
+    r.append(b); document.documentElement.append(holder);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+}
 function imageConnect() {
   const bar = document.createElement('div'); bar.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:2147483647;display:flex;gap:12px;align-items:center;justify-content:space-between;background:#1d8f50;color:#fff;border-radius:16px;padding:12px 16px;font:600 14px -apple-system,"PingFang SC","Microsoft YaHei UI",sans-serif;box-shadow:0 8px 30px #0005';
   const msg = document.createElement('span'), b = document.createElement('button'); msg.textContent = '请用 NodeSeek 账号登录图床，登录后会自动连接并返回'; b.textContent = '返回'; b.style.cssText = 'color:#1d8f50;background:#fff;border:0;border-radius:10px;padding:8px 14px;font:inherit;cursor:pointer;white-space:nowrap'; b.onclick = () => location.assign('https://www.nodeseek.com/'); bar.append(msg, b);
@@ -104,11 +120,13 @@ function attach() { document.documentElement.append(host); theme(); requestAnima
 
 /* 官网页面（登录、设置、抽奖、星辰等）：只加一个返回按钮 */
 function officialMode() {
+  post({ type: 'full', v: false });
   useCSS(root, ':host{all:initial;position:fixed;left:14px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:2147483000}button{font:600 14px -apple-system,"PingFang SC","Microsoft YaHei UI",sans-serif;background:#1d8f50;color:#fff;border:0;border-radius:22px;height:44px;padding:0 18px;box-shadow:0 6px 24px #0004;cursor:pointer}');
   root.append(h('button', { onclick: () => location.assign('/') }, '← 返回 App'));
   if (location.pathname !== '/connect') attach(); else post({ type: 'ready' });
 }
 if (official) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', officialMode); else officialMode(); return; }
+const openMail = () => location.assign('https://seek.li/');
 const openOfficial = p => location.assign(p.includes('#') ? p : p + (APP_ROUTE.test(new URL(p, location.origin).pathname) ? '#official' : ''));
 
 /* ───────── 网络 ───────── */
@@ -340,7 +358,7 @@ function navRefresh() {
   side.replaceChildren(h('div', { class: 'brand' }, h('div', { class: 'logo' }, ico('bolt', 16, true)), h('span', {}, 'NodeSeek')),
     h('button', { class: 'btn', style: 'margin:0 0 12px;padding:0;flex:none', onclick: () => compose({}), title: '发帖' }, ico('plus', 18), h('span', { class: 'cap', style: 'padding:0;color:inherit;font-size:14.500px' }, '发帖')),
     nav('home', '全部', f(''), () => openFeed('')), nav('search', '搜索', cur === 'search', () => go('search')), nav('award', '推荐阅读', cur === 'award', () => go('award')),
-    nav('bell', '消息', cur === 'msgs', () => go('msgs'), badge(unread.all)), nav('user', me ? me.name : '我的', cur === 'me', () => go('me')),
+    nav('bell', '消息', cur === 'msgs', () => go('msgs'), badge(unread.all)), nav('mail', '论坛邮箱', false, openMail), nav('user', me ? me.name : '我的', cur === 'me', () => go('me')),
     h('div', { class: 'cap' }, '版块'), ...cats.map(c => nav(CATICON[c.key] || 'hash', c.cn_text, f(c.key), () => openFeed(c.key))));
   tabs.replaceChildren(...[['feed', 'home', '首页'], ['boards', 'grid', '版块'], ['msgs', 'bell', '消息'], ['me', 'user', '我的']].map(([k, i, t]) => h('button', { class: 'tab' + (cur === k ? ' on' : ''), onclick: () => { if (stack.length) { stack = []; history.pushState({ nsx: [] }, '', '/'); showB(); if (cur === k) return; } go(k); } }, ico(i, 22), t, k === 'msgs' && badge(unread.all))));
 }
@@ -407,7 +425,7 @@ function AwardView() {
 function BoardsView() {
   const b = (i, t, fn) => h('button', { onclick: fn }, ico(i, 22), t);
   const body = h('div', { class: 'scroll' }, h('div', { class: 'boards' }, b('home', '全部', () => openFeed('')), cats.map(c => b(CATICON[c.key] || 'hash', c.cn_text, () => openFeed(c.key)))),
-    h('div', { class: 'sec' }, '社区'), h('div', { class: 'boards', style: 'padding-top:0' }, b('award', '推荐阅读', () => go('award')), b('search', '搜索', () => go('search')), b('star', '幸运抽奖', () => openOfficial('/lucky')), b('ban', '管理记录', () => openOfficial('/ruling')), b('link', '合作商家', () => openOfficial('/providers')), b('globe', '友站链接', () => openOfficial('/friends'))));
+    h('div', { class: 'sec' }, '社区'), h('div', { class: 'boards', style: 'padding-top:0' }, b('award', '推荐阅读', () => go('award')), b('mail', '论坛邮箱', openMail), b('search', '搜索', () => go('search')), b('star', '幸运抽奖', () => openOfficial('/lucky')), b('ban', '管理记录', () => openOfficial('/ruling')), b('link', '合作商家', () => openOfficial('/providers')), b('globe', '友站链接', () => openOfficial('/friends'))));
   return { head: head('版块', ib('search', '搜索', () => go('search')), true), body };
 }
 function SearchView() {
@@ -517,10 +535,11 @@ function compose(o) {
   const isNew = !o.reply && !o.edit, key = 'draft:' + me.id + ':' + (o.reply ? 'r' + o.reply : o.edit ? 'e' + (o.edit.post || o.edit.comment) : 'new'), dr = o.edit ? {} : store.get(key, {});
   const ti = h('input', { class: 'in', placeholder: '标题', maxlength: 80, value: isNew ? dr.title || '' : o.title || '' });
   const sel = h('select', { class: 'in', 'aria-label': '版块' }, cats.map(c => h('option', { value: c.key }, c.cn_text))); sel.value = dr.cat || feedState.cat || 'daily'; if (!sel.value) sel.value = 'daily';
-  const rk = h('select', { class: 'in', 'aria-label': '阅读权限' }, [[0, '公开'], ...[1, 2, 3, 4, 5, 6].map(n => [n, 'Lv' + n + ' 以上']), [255, '私有']].map(([x, t]) => h('option', { value: x }, t))); rk.value = String(o.edit?.rank ?? dr.rank ?? 0);
+  const rk = h('select', { class: 'in', 'aria-label': '阅读权限' }, [[0, '公开'], ...[1, 2, 3, 4, 5, 6].filter(n => n <= Math.max(level(me.coin), o.edit?.rank < 7 ? o.edit.rank : 0)).map(n => [n, 'Lv' + n + ' 以上']), [255, '私有']].map(([x, t]) => h('option', { value: x }, t))); rk.value = String(o.edit?.rank ?? dr.rank ?? 0);
   const ta = h('textarea', { placeholder: isNew ? '分享你的内容，支持 Markdown' : '友善回复，支持 Markdown', value: o.text ?? ((o.prefix || '') + (dr.text || '')) }), pv = h('div', { class: 'pv', hidden: true }), stk = h('div', { class: 'stk', hidden: true });
   let dirty = false; const save = () => { dirty = true; if (!o.edit) store.set(key, { title: ti.value, cat: sel.value, rank: +rk.value, text: o.prefix && ta.value.startsWith(o.prefix) ? ta.value.slice(o.prefix.length) : ta.value }); };
   for (const e of [ti, sel, rk, ta]) e.addEventListener('input', save);
+  sel.addEventListener('change', () => { if (sel.value === 'sandbox') toast('沙盒的帖子固定为 Lv1 以上可见'); });
   const ins = (a, b = '', ph = '') => { const s = ta.selectionStart, e = ta.selectionEnd, t = ta.value.slice(s, e) || ph; ta.setRangeText(a + t + b, s, e, 'end'); ta.focus(); ta.setSelectionRange(s + a.length, s + a.length + t.length); save(); };
   function linePre(p) { const s = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1; ta.setRangeText(p, s, s, 'end'); ta.focus(); save(); }
   let g = 'ac'; function drawStk() { stk.replaceChildren(...STICK[g].map(n => h('button', { title: g + n, onclick: () => ins(':' + g + n + ': ') }, h('img', { src: stickerUrl(g + n), loading: 'lazy', alt: g + n })))); }
@@ -612,8 +631,9 @@ function MeView() {
     const l = level(me.coin), a = 100 * l * l, b = 100 * (l + 1) ** 2, att = h('span', {}, '查询中'), prog = h('div', { class: 'hint', style: 'margin-top:10px' });
     box.replaceChildren(h('div', { class: 'card' }, h('button', { style: 'display:flex;gap:15px;align-items:center;text-align:left;width:100%', onclick: () => push(SpaceView(me.id)) }, avatar(me.id, 'l'), h('div', { class: 'grow' }, h('div', { style: 'font-size:20px;font-weight:700' }, me.name, h('span', { class: 'tag' }, 'Lv ' + l)), h('div', { class: 'hint' }, 'UID ' + me.id)), ico('chev')), h('div', { class: 'st' }, [['鸡腿', me.coin], ['星辰', me.stardust], ['主题', me.posts], ['评论', me.comments]].map(([x, y]) => h('div', {}, h('b', {}, y), h('span', {}, x)))), h('div', { class: 'pg', style: 'margin-top:16px' }, h('i', { style: 'width:' + (l >= 6 ? 100 : Math.max(0, Math.min(100, (me.coin - a) / (b - a) * 100))) + '%' })), h('div', { class: 'hint' }, l >= 6 ? '已达最高等级' : '距离 Lv ' + (l + 1) + ' 还差 ' + (b - me.coin) + ' 个鸡腿'), prog),
       h('div', { class: 'card f' }, li('cal', '每日签到', att, attend)),
+      h('div', { class: 'card f' }, li('mail', '论坛邮箱', 'seek.li', openMail)),
       h('div', { class: 'card f' }, li('star', '我的收藏', me.favs || '', () => push(ListView('我的收藏', collections))), li('edit', '我的主题', me.posts, () => push(ListView('我的主题', userPosts(me.id, 'd')))), li('chat', '我的评论', me.comments, () => push(ListView('我的评论', userPosts(me.id, 'c')))), li('leg', '鸡腿记录', '', () => push(ListView('鸡腿记录', async n => { const j = await api('/api/account/credit/page-' + n), d = j.data || []; return { items: d.map(r => h('div', { class: 'li', style: 'background:var(--card)' }, h('div', {}, String(r[2]), h('div', { class: 'hint' }, ago(r[3]))), h('span', { class: 'v' }, h('b', { style: 'color:' + (r[0] > 0 ? 'var(--ac)' : 'var(--red)') }, (r[0] > 0 ? '+' : '') + r[0]), ' 余 ' + r[1]))), more: d.length > 0 && n < Math.ceil(num(j.total) / 20) }; })))),
-      local(), h('div', { class: 'card f' }, li('star', '幸运抽奖', '', () => openOfficial('/lucky')), li('mail', '邀请好友', '', () => openOfficial('/invite')), li('gear', '账号设置', '官网', () => openOfficial('/setting'))));
+      local(), h('div', { class: 'card f' }, li('star', '幸运抽奖', '', () => openOfficial('/lucky')), li('user', '邀请好友', '', () => openOfficial('/invite')), li('gear', '账号设置', '官网', () => openOfficial('/setting'))));
     api('/api/attendance/board?page=1').then(j => { att.textContent = j.record ? '已签到 +' + num(j.record.gain) : '未签到'; }).catch(() => { att.textContent = ''; });
     api('/api/progress/today').then(p => { prog.textContent = '今日　发帖奖励 ' + num(p.postBonusCount) + '/' + num(p.maxPostBonusCount) + '　回复奖励 ' + num(p.commentBonusCount) + '/' + num(p.maxCommentBonusCount) + '　免费鸡腿 ' + num(p.freeLikeUsed) + '/' + num(p.maxFreeLike); }).catch(() => { });
   }
@@ -644,6 +664,7 @@ function SettingsView() {
 
 /* ───────── 启动 ───────── */
 function boot() {
+  post({ type: 'full', v: true });
   useCSS(document, 'html{background:#f3f5f2!important;overflow:hidden!important}html>body{display:none!important}'); useCSS(root, CSS);
   side = h('nav', { class: 'side', 'aria-label': '主导航' }); tabs = h('nav', { class: 'tabs', 'aria-label': '主导航' }); paneA = h('main', { class: 'pane A' }); paneB = h('section', { class: 'pane B' });
   app = h('div', { class: 'app ' + PLATFORM }, side, paneA, paneB, tabs, h('div', { class: 'drag' })); root.append(app); attach(); viewportMeta(); document.addEventListener('DOMContentLoaded', viewportMeta);
@@ -659,7 +680,7 @@ function boot() {
   if (/^\/(post-|space\/|member|search)/.test(p)) openPath(location.origin + p);
   if (p.startsWith('/award')) go('award');
   // 安全验证页：直接露出官网，让用户本人完成
-  const guard = () => { if (document.querySelector('#challenge-form,#challenge-running,.cf-turnstile-wrapper,script[src*="/cdn-cgi/challenge-platform/h/"]') && !document.querySelector('#nsk-body')) { host.remove(); useCSS(document, 'html{overflow:auto!important}html>body{display:block!important}'); post({ type: 'ready' }); } };
+  const guard = () => { if (document.querySelector('#challenge-form,#challenge-running,.cf-turnstile-wrapper,script[src*="/cdn-cgi/challenge-platform/h/"]') && !document.querySelector('#nsk-body')) { post({ type: 'full', v: false }); host.remove(); useCSS(document, 'html{overflow:auto!important}html>body{display:block!important}'); post({ type: 'ready' }); } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', guard); else guard();
   setTimeout(poll, 4000);
   document.addEventListener('dragover', e => e.preventDefault()); document.addEventListener('drop', e => e.preventDefault());

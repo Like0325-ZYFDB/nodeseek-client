@@ -1,7 +1,8 @@
 const { app, BrowserWindow, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage } = require('electron');
 const path = require('path'), fs = require('fs');
 const HOME = 'https://www.nodeseek.com/', MAC = process.platform === 'darwin';
-const own = u => { try { const x = new URL(u); return x.protocol === 'https:' && /^(www\.)?(nodeseek|nodeimage)\.com$/.test(x.hostname); } catch { return false; } };
+const own = u => { try { const x = new URL(u); return x.protocol === 'https:' && /^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(x.hostname); } catch { return false; } };
+const isMail = u => { try { return /(^|\.)seek\.li$/.test(new URL(u).hostname); } catch { return true; } };
 const external = u => { try { if (['https:', 'http:', 'mailto:'].includes(new URL(u).protocol)) shell.openExternal(u); } catch { } };
 let win, quitting = false;
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -57,7 +58,7 @@ async function imageHost(m) {
   const r = await fetch(url, o); return { status: r.status, body: await r.text() };
 }
 ipcMain.on('nsx', (e, m) => {
-  if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame || !own(e.senderFrame.url)) return;
+  if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame || !own(e.senderFrame.url) || isMail(e.senderFrame.url)) return;
   if (/^img\./.test(m.type)) { const s = e.sender; imageHost(m).then(v => !s.isDestroyed() && s.send('nsx-reply', m.id, true, v), x => !s.isDestroyed() && s.send('nsx-reply', m.id, false, x.message)); return; }
   if (m.type === 'unread') { const n = Number(m.count) || 0; if (MAC) app.setBadgeCount(n); win.setTitle(n ? `(${n}) NodeSeek` : 'NodeSeek'); }
   if (m.type === 'notify' && !win.isFocused()) { const n = new Notification({ title: String(m.title), body: String(m.body) }); n.on('click', () => { win.show(); win.focus(); }); n.show(); if (!MAC) win.flashFrame(true); }

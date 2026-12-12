@@ -144,6 +144,28 @@ ipcMain.on('nsx', (e, m) => {
   if (m.type === 'open') external(m.url);
   if (m.type === 'network') openNet();
   if (m.type === 'zoom') setZoom(ZS.includes(Number(m.v)) ? Number(m.v) : 1);
+  if (m.type === 'cflog') {
+    try {
+      const logFile = path.join(app.getPath('userData'), 'cf-log.jsonl');
+      const entry = {
+        ts: new Date().toISOString(),
+        local: new Date().toLocaleString('sv-SE'),
+        event: String(m.event || '').slice(0, 32),
+        path: String(m.path || '').split('?')[0].slice(0, 120),
+        status: m.status != null ? Number(m.status) : null,
+        mitigated: m.mitigated ? String(m.mitigated).slice(0, 32) : '',
+        hidden: Boolean(m.hidden),
+        winVisible: win ? win.isVisible() : false,
+        winFocused: win ? win.isFocused() : false,
+        sinceOkSec: m.sinceOkSec != null ? Number(m.sinceOkSec) : null,
+      };
+      if (fs.existsSync(logFile) && fs.statSync(logFile).size > 512 * 1024) {
+        const lines = fs.readFileSync(logFile, 'utf8').trim().split('\n');
+        fs.writeFileSync(logFile, lines.slice(-300).join('\n') + '\n', 'utf8');
+      }
+      fs.appendFileSync(logFile, JSON.stringify(entry) + '\n', 'utf8');
+    } catch { }
+  }
 });
 app.on('second-instance', showWin);
 app.on('before-quit', () => { quitting = true; if (tray && !tray.isDestroyed()) tray.destroy(); });

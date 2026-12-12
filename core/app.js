@@ -339,8 +339,16 @@ class Err extends Error { constructor(m, o) { super(m); Object.assign(this, o); 
 let me = null, cats = [
   ['daily', '日常'], ['tech', '技术'], ['info', '情报'], ['review', '测评'], ['trade', '交易'], ['carpool', '拼车'], ['promotion', '推广'], ['life', '生活'], ['dev', 'Dev'], ['photo-share', '贴图'], ['expose', '曝光'], ['sandbox', '沙盒']
 ].map(([key, cn_text]) => ({ key, cn_text }));
-let unread = { all: 0, atMe: 0, reply: 0, message: 0 }, unreadInit = false, cfPausedUntil = 0, lastPollAt = 0;
-function tripCfPause() { cfPausedUntil = Date.now() + 300000; warmPausedUntil = Math.max(warmPausedUntil, cfPausedUntil); warmQueue.length = 0; }
+let unread = { all: 0, atMe: 0, reply: 0, message: 0 }, unreadInit = false, cfPausedUntil = 0, lastPollAt = 0, lastOkAt = Date.now();
+function cfLog(event, extra = {}) {
+  post({ type: 'cflog', event, hidden: document.hidden, sinceOkSec: Math.round((Date.now() - lastOkAt) / 1000), ...extra });
+}
+function tripCfPause(event = 'challenge', extra = {}) {
+  cfPausedUntil = Date.now() + 300000;
+  warmPausedUntil = Math.max(warmPausedUntil, cfPausedUntil);
+  warmQueue.length = 0;
+  cfLog(event, extra);
+}
 async function raw(path, o = {}) {
   let r;
   const sig = o.signal ? (AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(25000), o.signal]) : o.signal) : AbortSignal.timeout(25000);
@@ -349,8 +357,12 @@ async function raw(path, o = {}) {
     if (o.signal?.aborted) throw new Err('', { aborted: true });
     throw new Err(navigator.onLine === false ? '当前没有网络连接' : '连接失败，请检查网络后重试', { net: true });
   }
-  if (r.headers.get('cf-mitigated') === 'challenge') { tripCfPause(); throw new Err('需要先完成安全验证', { challenge: true }); }
-  if (r.ok && cfPausedUntil) cfPausedUntil = 0;
+  const mit = r.headers.get('cf-mitigated') || '';
+  if (mit === 'challenge') { tripCfPause('challenge', { path, status: r.status, mitigated: mit }); throw new Err('需要先完成安全验证', { challenge: true }); }
+  if (r.ok) {
+    if (cfPausedUntil) { cfPausedUntil = 0; cfLog('recovered', { path, status: r.status }); }
+    lastOkAt = Date.now();
+  }
   return r;
 }
 async function page(path, o) {
@@ -360,15 +372,15 @@ async function page(path, o) {
   if (cfg && 'user' in cfg) setMe(cfg.user);
   if (cfg?.allCategory?.length) cats = cfg.allCategory.filter(c => !c.adminOnly);
   if (!d.querySelector('#nsk-body')) {
-    if (r.status === 403 || r.status === 503) { tripCfPause(); throw new Err('需要先完成安全验证', { challenge: true }); }
-    if (r.status === 429) { tripCfPause(); throw new Err('访问太频繁，请稍等一会儿再试'); }
+    if (r.status === 403 || r.status === 503) { tripCfPause('page_challenge', { path, status: r.status }); throw new Err('需要先完成安全验证', { challenge: true }); }
+    if (r.status === 429) { tripCfPause('rate_429', { path, status: r.status }); throw new Err('访问太频繁，请稍等一会儿再试'); }
     throw new Err(r.ok ? '页面内容无法识别' : '页面打开失败（' + r.status + '）');
   }
   return { d, cfg, status: r.status };
 }
 async function api(path, body, o = {}) {
   const r = await raw(path, { ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', ...(path.startsWith('/api/content/') ? { 'csrf-token': [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('') } : {}) }, body: JSON.stringify(body) }), ...o });
-  let j; try { j = await r.json(); } catch { if (r.status === 403) tripCfPause(); throw new Err('服务器没有返回数据（' + r.status + '）', { challenge: r.status === 403 }); }
+  let j; try { j = await r.json(); } catch { if (r.status === 403) tripCfPause('api_403', { path, status: r.status }); throw new Err('服务器没有返回数据（' + r.status + '）', { challenge: r.status === 403 }); }
   if (!r.ok || j.success === false) throw new Err(j.message === 'USER NOT FOUND' ? (me ? '没有找到这位用户' : '请先登录') : j.message || '请求失败（' + r.status + '）', { login: r.status === 401 });
   return j;
 }
@@ -492,6 +504,7 @@ setInterval(() => poll(false), 45000);
 let visTimer = null;
 document.addEventListener('visibilitychange', () => {
   clearTimeout(visTimer);
+  cfLog(document.hidden ? 'vis_hidden' : 'vis_visible', { path: location.pathname });
   if (document.hidden) return;
   if (Date.now() >= cfPausedUntil && Date.now() - lastPollAt > 20000) poll(false);
   visTimer = setTimeout(() => {
@@ -1801,6 +1814,7 @@ function boot() {
     hydrateBootCfg();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', guard); else guard();
+  setTimeout(() => cfLog('startup', { path: location.pathname }), 1500);
   setTimeout(poll, 4000);
   setTimeout(watchPosts, 8000); setInterval(watchPosts, 180000);
   document.addEventListener('dragover', e => e.preventDefault()); document.addEventListener('drop', e => e.preventDefault());

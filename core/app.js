@@ -1196,122 +1196,262 @@ function parsePost({ d, cfg }) {
   return { title: pd.title || txt(d.querySelector('.post-title-link')), cat: pd.categoryWord || txt(c), catKey: pd.category, views: pd.views, pages: num(pd.postPageCount) || pager, replies: num(pd.commentsCount ?? pd.comments_count ?? pd.replies), op: pd.op?.uid ? num(pd.op.uid) : floors[0].floor === 0 ? floors[0].uid : 0, collected: !!num(pd.collected === true ? 1 : pd.collected), collectN: num(pd.collectionCount), locked: !!num(pd.locked === true ? 1 : pd.locked), rank: num(pd.rank), floors };
 }
 function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0, force = false }) {
-  const box = h('div', { class: 'scroll' }), wrap = h('div', { class: 'thread' }), hd = h('div', { class: 'thead' }, h('h2', {}, title || '')), hotBox = h('div'), above = h('div'), list = h('div'), foot = h('div', { class: 'foot' });
-  if (floor) pg = Math.max(1, Math.ceil(floor / 10));
-  let lo = pg, hi = pg, info = null, busy = false, bad = false, onlyOp = false, seen = new Set(), gen = 0;
-  const pgBtn = h('button', { class: 'ib', title: '跳转楼层', onclick: () => jump() }, ico('hash')), favBtn = ib('star', '收藏', fav), say = h('button', { class: 'say', onclick: () => reply() }, '写回复…');
-  add(wrap, [hd, above, hotBox, list, foot]); add(box, [wrap]);
+  const box = h('div', { class: 'scroll' }), wrap = h('div', { class: 'thread' }), hd = h('div', { class: 'thead' }, h('h2', {}, title || '')), hotBox = h('div'), list = h('div'), foot = h('div', { class: 'foot' });
+  const initPage = floor ? Math.max(1, Math.ceil(floor / 10)) : Math.max(1, pg || 1);
+  let hi = 0, curPage = 1, info = null, busy = false, bad = false, onlyOp = false, seen = new Set(), seenHot = new Set(), gen = 0, ensuring = null;
+  const pgBtn = h('button', { class: 'ib', title: '当前页码 · 点击跳转楼层或页码', onclick: () => jump() }, ico('hash')), favBtn = ib('star', '收藏', fav), say = h('button', { class: 'say', onclick: () => reply() }, '写回复…');
+  add(wrap, [hd, hotBox, list, foot]); add(box, [wrap]);
   const visible = f => !(f.blocked || S.users.split(/[\s,，]+/).includes(f.name)) && (!onlyOp || f.uid === info.op);
-  function addFloors(r, where, animateNew = false, animateIn = true) {
-    const fr = document.createDocumentFragment();
+  function insertSorted(el, fl) {
+    const last = list.lastElementChild;
+    if (!last || !last.dataset?.floor || +last.dataset.floor <= fl) { list.append(el); return; }
+    for (const c of list.children) {
+      if (c.dataset?.floor && +c.dataset.floor > fl) { list.insertBefore(el, c); return; }
+    }
+    list.append(el);
+  }
+  function addFloors(r, pageNum, animateNew = false, animateIn = true, replaceExisting = false) {
     let idx = 0;
+    const pageLo = (pageNum - 1) * 10 + 1, pageHi = pageNum * 10;
     for (const f of r.floors) {
-      if (seen.has(f.cid)) continue;
+      if (f.floor === 0) {
+        if (seen.has(f.cid) && !replaceExisting) continue;
+        seen.add(f.cid);
+        const el = floorEl(f); el.hidden = !visible(f);
+        const old = wrap.querySelector('[data-floor="0"]');
+        if (old) old.replaceWith(el); else hd.after(el);
+        continue;
+      }
+      // 第 1 页里附带的跨页热评/置顶放入热门区，不占用真实楼层的 seen，确保主评论流从上到下不断层
+      const isOutOfPageHot = pageNum === 1 && (f.hot || f.pin) && (f.floor > pageHi || f.floor < pageLo);
+      if (isOutOfPageHot) {
+        if (seenHot.has(f.cid)) continue;
+        seenHot.add(f.cid);
+        if (!hotBox.childElementCount) hotBox.append(h('div', { class: 'sec' }, '热门回复'));
+        const el = floorEl(f); el.hidden = !visible(f);
+        hotBox.append(el);
+        continue;
+      }
+      if (seen.has(f.cid)) {
+        if (replaceExisting) {
+          const old = list.querySelector('[data-floor="' + f.floor + '"]');
+          if (old) { const el = floorEl(f); el.hidden = !visible(f); old.replaceWith(el); }
+        }
+        continue;
+      }
       seen.add(f.cid);
       const el = floorEl(f);
       el.hidden = !visible(f);
       if (animateNew) el.classList.add('fl-new');
       else if (animateIn && idx < 10) { el.classList.add('fl-in'); el.style.animationDelay = (idx * 24) + 'ms'; }
       idx++;
-      if (f.floor === 0) hd.after(el); else if ((f.hot || f.pin) && (f.floor > hi * 10 || f.floor <= (lo - 1) * 10 || pg === 1 && hi === 1 && where !== 'top')) { if (!hotBox.childElementCount) hotBox.append(h('div', { class: 'sec' }, '热门回复')); hotBox.append(el); } else fr.append(el);
+      insertSorted(el, f.floor);
     }
-    if (hotBox.childElementCount && !list.childElementCount) fr.prepend(h('div', { class: 'sec' }, '全部回复'));
-    if (where === 'top') { const a = box.scrollHeight, s = box.scrollTop; list.prepend(fr); box.scrollTop = s + box.scrollHeight - a; } else list.append(fr);
+    if (hotBox.childElementCount && !list.querySelector(':scope > .sec')) list.prepend(h('div', { class: 'sec' }, '全部回复'));
+  }
+  function updateCurPage() {
+    if (!info) return;
+    const top = box.getBoundingClientRect().top;
+    let p = 1;
+    if (box.scrollTop > hd.offsetHeight + 40) {
+      for (const el of list.children) {
+        if (!el.dataset?.floor || el.hidden) continue;
+        if (el.getBoundingClientRect().bottom > top + 48) {
+          const fl = +el.dataset.floor;
+          p = fl > 0 ? Math.max(1, Math.min(info.pages, Math.ceil(fl / 10))) : 1;
+          break;
+        }
+      }
+    }
+    if (p !== curPage) {
+      curPage = p;
+      pgBtn.replaceChildren(h('span', { style: 'font-size:13px' }, curPage + '/' + info.pages));
+    }
   }
   function drawHead() {
     hd.replaceChildren(h('h2', {}, info.title), h('div', { class: 'm' }, info.cat && h('button', { class: 'cat', onclick: () => info.catKey && openFeed(info.catKey) }, info.cat), info.views && h('span', {}, short(num(info.views)) + ' 浏览'), h('span', {}, '共 ' + info.pages + ' 页'), info.rank ? h('span', { class: 'tag' }, 'Lv' + info.rank + ' 可见') : null, info.locked && h('span', { class: 'tag hot' }, '已锁定')));
-    favBtn.classList.toggle('on', info.collected); favBtn.replaceChildren(ico('star', 20, info.collected)); pgBtn.replaceChildren(h('span', { style: 'font-size:13px' }, hi + '/' + info.pages));
+    favBtn.classList.toggle('on', info.collected); favBtn.replaceChildren(ico('star', 20, info.collected));
+    curPage = Math.max(1, Math.min(info.pages, curPage));
+    pgBtn.replaceChildren(h('span', { style: 'font-size:13px' }, curPage + '/' + info.pages));
     say.textContent = info.locked ? '帖子已锁定' : '写回复…'; say.disabled = info.locked;
     jumpBtn.classList.add('show'); botBtn.classList.add('show');
-    above.replaceChildren(...(lo > 1 ? [h('button', { class: 'foot', style: 'width:100%;color:var(--ac)', onclick: prev }, '加载前面的回复（第 ' + (lo - 1) + ' 页）')] : []));
     foot.replaceChildren(hi < info.pages ? '' : '— 已经到底了 —');
   }
-  async function load(n, where, forceNet = false) {
-    if (busy) return; busy = true; bad = false; const g = gen;
-    const applyParsed = (r, isFromCache) => {
-      info = { ...r, op: r.op || info?.op };
-      if (where === 'top') lo = n; else hi = n;
-      hTitle.textContent = r.title;
-      addFloors(r, where, false, !isFromCache);
-      drawHead();
-      v.title = r.title;
-      if (n === pg && where !== 'top') {
-        document.title = r.title;
-        history_ = [{ id, title: r.title, uid: r.op, cat: r.cat, at: Date.now() }, ...history_.filter(x => x.id !== id)].slice(0, 200);
-        store.set('history', history_);
-      }
-      const syncRead = rec => markRead(id, Math.max(expectedReplies || 0, rec?.replies || 0, rec?.pages ? (rec.pages - 1) * 10 : 0, ...(rec?.floors || []).map(f => f.floor)));
-      syncRead(r);
-      // 自动预缓存下一页，往下翻页零等待
-      if (hi < r.pages) prefetchPost(id, hi + 1);
-      if (isFromCache) {
-        const cached = getPostCache(id, n);
-        const maxFl = Math.max((r.pages - 1) * 10, ...r.floors.map(f => f.floor));
-        const missingFloor = floor && n === Math.max(1, Math.ceil(floor / 10)) && !r.floors.some(f => f.floor === floor);
-        if (cached && (Date.now() - cached.at > POST_STALE || (expectedReplies && expectedReplies > maxFl) || missingFloor)) {
-          page('/post-' + id + '-' + n).then(res => {
-            if (g !== gen) return;
-            const fresh = parsePost(res);
-            setPostCache(id, n, fresh);
-            info = { ...fresh, op: fresh.op || info?.op };
-            addFloors(fresh, where, true, false);
-            drawHead();
-            syncRead(fresh);
-            if (missingFloor) focusFloor(floor);
-          }).catch(() => { });
-        }
-      }
-    };
+  async function fetchOnePage(n, forceNet = false) {
     let cached = !forceNet && getPostCache(id, n);
-    if (!cached && !forceNet) {
-      await idbReady;
-      cached = getPostCache(id, n);
+    if (!cached && !forceNet) { await idbReady; cached = getPostCache(id, n); }
+    if (cached) return { r: hydratePost(cached.data), fromCache: true, cachedAt: cached.at };
+    const r = parsePost(await page('/post-' + id + '-' + n));
+    setPostCache(id, n, r);
+    return { r, fromCache: false, cachedAt: Date.now() };
+  }
+  function applyPageResult(n, r, fromCache, cachedAt, g, { animateNew = false, replaceExisting = false, targetFloor = null } = {}) {
+    info = { ...r, op: r.op || info?.op };
+    if (n > hi) hi = n;
+    hTitle.textContent = r.title;
+    addFloors(r, n, animateNew, !fromCache, replaceExisting);
+    drawHead();
+    v.title = r.title;
+    if (n === 1) {
+      document.title = r.title;
+      history_ = [{ id, title: r.title, uid: r.op, cat: r.cat, at: Date.now() }, ...history_.filter(x => x.id !== id)].slice(0, 200);
+      store.set('history', history_);
     }
-    if (cached) {
-      applyParsed(hydratePost(cached.data), true);
-      busy = false;
-      io.unobserve(foot); io.observe(foot);
-      return;
+    const syncRead = rec => markRead(id, Math.max(expectedReplies || 0, rec?.replies || 0, rec?.pages ? (rec.pages - 1) * 10 : 0, ...(rec?.floors || []).map(f => f.floor)));
+    syncRead(r);
+    if (hi < r.pages) prefetchPost(id, hi + 1);
+    if (fromCache) {
+      const maxFl = Math.max((r.pages - 1) * 10, ...r.floors.map(f => f.floor));
+      const missingFloor = targetFloor && n === Math.max(1, Math.ceil(targetFloor / 10)) && !r.floors.some(f => f.floor === targetFloor);
+      if (Date.now() - cachedAt > POST_STALE || (expectedReplies && expectedReplies > maxFl) || missingFloor) {
+        page('/post-' + id + '-' + n).then(res => {
+          if (g !== gen) return;
+          const fresh = parsePost(res);
+          setPostCache(id, n, fresh);
+          info = { ...fresh, op: fresh.op || info?.op };
+          addFloors(fresh, n, true, false);
+          drawHead();
+          syncRead(fresh);
+          if (missingFloor) focusFloor(targetFloor);
+        }).catch(() => { });
+      }
     }
-    (where === 'top' ? above : foot).replaceChildren(spin());
+  }
+  async function loadNext(forceNet = false) {
+    if (busy || ensuring) return;
+    const n = hi + 1;
+    if (info && n > info.pages) return;
+    busy = true; bad = false; const g = gen;
+    foot.replaceChildren(spin());
     try {
-      const r = parsePost(await page('/post-' + id + '-' + n));
+      const { r, fromCache, cachedAt } = await fetchOnePage(n, forceNet);
       if (g !== gen) return;
-      setPostCache(id, n, r);
-      applyParsed(r, false);
+      applyPageResult(n, r, fromCache, cachedAt, g, { targetFloor: floor });
     }
-    catch (e) { if (g === gen) { bad = true; foot.replaceChildren(errBox(e, () => { busy = false; load(n, where, true); })); } }
+    catch (e) { if (g === gen) { bad = true; foot.replaceChildren(errBox(e, () => { busy = false; loadNext(true); })); } }
     finally { if (g === gen) { busy = false; if (!bad) { io.unobserve(foot); io.observe(foot); } } }
   }
-  const prev = () => lo > 1 && load(lo - 1, 'top');
-  const io = new IntersectionObserver(es => { if (info && !busy && !bad && hi < info.pages && es.some(e => e.isIntersecting)) load(hi + 1); }, { root: box, rootMargin: '900px' }); io.observe(foot);
-  async function start(p, fl, forceNet = false) { gen++; busy = false; pg = lo = hi = p; seen = new Set(); list.replaceChildren(); hotBox.replaceChildren(); wrap.querySelector('[data-floor="0"]')?.remove(); box.scrollTop = 0; await load(p, undefined, forceNet); if (fl) focusFloor(fl); }
-  function focusFloor(n) { const el = wrap.querySelector('[data-floor="' + n + '"]'); if (!el) return false; el.scrollIntoView({ block: 'start' }); el.classList.remove('hi'); void el.offsetWidth; el.classList.add('hi'); return true; }
-  function gotoFloor(n) { if (!focusFloor(n)) start(Math.max(1, Math.ceil(n / 10)), n); }
-  let st; box.addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => { const top = box.getBoundingClientRect().top; const el = [...list.querySelectorAll('.fl')].find(x => !x.hidden && x.getBoundingClientRect().bottom > top + 40); if (el && box.scrollTop > 500) remember(places, 'places', id, +el.dataset.floor, 500); }, 400); }, { passive: true });
+  // 连续加载至目标页（绝不截断已有评论，按页码顺序并发补齐缺失页）
+  async function ensureUpTo(targetPage, forceTarget = false, targetFloor = null) {
+    if (ensuring) await ensuring.catch(() => { });
+    const g = gen;
+    const job = (async () => {
+      busy = true; bad = false;
+      try {
+        if (hi === 0) {
+          foot.replaceChildren(spin());
+          const { r, fromCache, cachedAt } = await fetchOnePage(1, forceTarget && targetPage === 1);
+          if (g !== gen) return;
+          applyPageResult(1, r, fromCache, cachedAt, g, { targetFloor });
+        }
+        const goal = Math.max(1, Math.min(info?.pages || targetPage, targetPage));
+        if (hi < goal) {
+          foot.replaceChildren(spin());
+          const CONC = 4;
+          for (let p = hi + 1; p <= goal; p += CONC) {
+            const batchPages = [];
+            for (let k = p; k < p + CONC && k <= goal; k++) batchPages.push(k);
+            const results = await Promise.all(batchPages.map(k => fetchOnePage(k, forceTarget && k === goal)));
+            if (g !== gen) return;
+            results.forEach(({ r, fromCache, cachedAt }, i) => {
+              applyPageResult(batchPages[i], r, fromCache, cachedAt, g, { targetFloor });
+            });
+            if (p + CONC <= goal && goal - hi > 6) await new Promise(r => setTimeout(r, 80));
+          }
+        } else if (forceTarget && goal >= 1) {
+          const { r } = await fetchOnePage(goal, true);
+          if (g !== gen) return;
+          applyPageResult(goal, r, false, Date.now(), g, { animateNew: true, replaceExisting: true, targetFloor });
+          // 如果远端已翻到新页，自动续载新出现的末尾页
+          if (r.pages > hi && targetPage >= info.pages) {
+            for (let k = hi + 1; k <= r.pages; k++) {
+              const { r: rx } = await fetchOnePage(k, true);
+              if (g !== gen) return;
+              applyPageResult(k, rx, false, Date.now(), g, { animateNew: true, targetFloor });
+            }
+          }
+        }
+      } catch (e) {
+        if (g === gen) { bad = true; foot.replaceChildren(errBox(e, () => { bad = false; ensureUpTo(targetPage, true, targetFloor); })); }
+      } finally {
+        if (g === gen) { busy = false; if (!bad) { io.unobserve(foot); io.observe(foot); updateCurPage(); } }
+      }
+    })();
+    ensuring = job;
+    try { await job; } finally { if (ensuring === job) ensuring = null; }
+  }
+  const io = new IntersectionObserver(es => { if (info && !busy && !ensuring && !bad && hi < info.pages && es.some(e => e.isIntersecting)) loadNext(); }, { root: box, rootMargin: '900px' }); io.observe(foot);
+  async function reloadAll(targetPage = 1, fl = null, forceNet = true) {
+    gen++; busy = false; ensuring = null; hi = 0; curPage = 1; seen = new Set(); seenHot = new Set();
+    list.replaceChildren(); hotBox.replaceChildren(); wrap.querySelector('[data-floor="0"]')?.remove();
+    box.scrollTop = 0;
+    await ensureUpTo(targetPage, forceNet, fl);
+    if (fl) focusFloor(fl);
+    else if (targetPage > 1) focusPage(targetPage);
+  }
+  function focusFloor(n) {
+    const el = list.querySelector('[data-floor="' + n + '"]') || wrap.querySelector('[data-floor="' + n + '"]');
+    if (!el) return false;
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    el.classList.remove('hi'); void el.offsetWidth; el.classList.add('hi');
+    updateCurPage();
+    return true;
+  }
+  function focusPage(p) {
+    if (p <= 1) { box.scrollTo({ top: 0, behavior: 'smooth' }); curPage = 1; drawHead(); return true; }
+    const startFl = (p - 1) * 10 + 1;
+    const exact = list.querySelector('[data-floor="' + startFl + '"]');
+    if (exact) return focusFloor(startFl);
+    for (const el of list.children) {
+      if (el.dataset?.floor && +el.dataset.floor >= startFl) {
+        el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        updateCurPage();
+        return true;
+      }
+    }
+    box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    return false;
+  }
+  async function gotoFloor(n, forceNet = false) {
+    if (n <= 0) { box.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const tp = Math.max(1, Math.ceil(n / 10));
+    if (!forceNet && focusFloor(n)) return;
+    await ensureUpTo(tp, forceNet, n);
+    focusFloor(n);
+  }
+  async function gotoPage(p, forceNet = false) {
+    const tp = Math.max(1, Math.min(info?.pages || p, p));
+    if (!forceNet && tp <= hi) { focusPage(tp); return; }
+    await ensureUpTo(tp, forceNet);
+    focusPage(tp);
+  }
+  let st, pgRaf = 0;
+  box.addEventListener('scroll', () => {
+    hTitle.classList.toggle('show', box.scrollTop > hd.offsetHeight);
+    topBtn.classList.toggle('show', box.scrollTop > 320);
+    if (!pgRaf) pgRaf = requestAnimationFrame(() => { pgRaf = 0; updateCurPage(); });
+    clearTimeout(st); st = setTimeout(() => {
+      const top = box.getBoundingClientRect().top;
+      const el = [...list.querySelectorAll('.fl')].find(x => !x.hidden && x.getBoundingClientRect().bottom > top + 40);
+      if (el && box.scrollTop > 500) remember(places, 'places', id, +el.dataset.floor, 500);
+    }, 400);
+  }, { passive: true });
   function jump() {
-    if (!info) return; const inp = h('input', { class: 'in', type: 'number', inputmode: 'numeric', placeholder: '楼层号', onkeydown: e => { if (e.key === 'Enter') ok(); } }); const ov = sheet('跳转', h('div', {}, h('div', { style: 'display:flex;gap:10px' }, inp, btn('前往楼层', () => ok())), h('div', { class: 'pgs' }, Array.from({ length: info.pages }, (_, i) => h('button', { class: i + 1 === hi ? 'on' : '', onclick: () => { ov.close(); start(i + 1); } }, i + 1)))));
-    const ok = () => { const n = num(inp.value); if (n >= 0 && inp.value) { ov.close(); n ? gotoFloor(n) : start(1); } };
+    if (!info) return;
+    const inp = h('input', { class: 'in', type: 'number', inputmode: 'numeric', placeholder: '楼层号（如 25）', onkeydown: e => { if (e.key === 'Enter') ok(); } });
+    const ov = sheet('定位到楼层 / 页码位置', h('div', {}, h('div', { style: 'display:flex;gap:10px' }, inp, btn('前往楼层', () => ok())), h('div', { class: 'pgs' }, Array.from({ length: info.pages }, (_, i) => h('button', { class: i + 1 === curPage ? 'on' : '', onclick: () => { ov.close(); gotoPage(i + 1); } }, i + 1)))));
+    const ok = () => { const n = num(inp.value); if (n >= 0 && inp.value) { ov.close(); gotoFloor(n); } };
   }
   async function fav() { if (!need() || !info) return; try { await api('/api/statistics/collection', { postId: id, action: info.collected ? 'remove' : 'add' }); info.collected = !info.collected; if (me) { me.favs = Math.max(0, num(me.favs) + (info.collected ? 1 : -1)); roots.me?.syncUI?.(); } drawHead(); favBtn.classList.remove('pop'); void favBtn.offsetWidth; favBtn.classList.add('pop'); toast(info.collected ? '已收藏' : '已取消收藏'); } catch (e) { oops(e); } }
   function reply(f, quote) {
     if (!need()) return; let pre = '';
     if (f) pre = '@' + f.name + ' [#' + f.floor + '](' + location.origin + '/post-' + id + '-' + Math.max(1, Math.ceil(f.floor / 10)) + '#' + f.floor + ') ' + (quote ? '\n\n' + (f.m.markdown || txt(f.body)).split('\n').map(x => '> ' + x).join('\n') + '\n\n' : '');
     compose({ reply: id, prefix: pre, title: info?.title, done: async () => {
-      const p = parsePost(await page('/post-' + id + '-' + info.pages));
+      const p = parsePost(await page('/post-' + id + '-' + (info?.pages || 1)));
       const last = p.pages;
-      if (hi >= last) {
-        setPostCache(id, last, p);
-        info = { ...p, op: p.op || info?.op };
-        addFloors(p, undefined, true, false);
-        drawHead();
-        box.scrollTop = box.scrollHeight;
-        onPostReplied(id, Math.max((p.pages - 1) * 10, ...p.floors.map(fl => fl.floor)));
-      } else {
-        await start(last, null, true);
-        box.scrollTop = box.scrollHeight;
-        if (info) onPostReplied(id, Math.max((info.pages - 1) * 10, ...info.floors.map(fl => fl.floor)));
-      }
+      await ensureUpTo(last, true);
+      box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+      if (info) onPostReplied(id, Math.max((info.pages - 1) * 10, ...info.floors.map(fl => fl.floor)));
     } });
   }
   async function react(f, kind, b) {
@@ -1330,55 +1470,48 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
     const el = h('div', { class: 'fl', 'data-floor': f.floor }, 
       h('div', { class: 'fh' }, h('button', { onclick: () => push(SpaceView(f.uid)), 'aria-label': f.name }, avatar(f.uid)), h('div', { class: 'grow' }, h('div', {}, h('span', { class: 'n', onclick: () => push(SpaceView(f.uid)) }, f.name), note(f.name), info && f.uid === info.op && !f.tags.includes('楼主') && h('span', { class: 'tag' }, '楼主'), f.tags.map(t => h('span', { class: 'tag' }, t)), f.pin && h('span', { class: 'tag' }, '置顶'), f.hot && h('span', { class: 'tag hot' }, '热')), h('div', { class: 'd', title: f.time }, ago(f.time), f.edited && h('span', { title: f.edited }, ' · 已编辑'))), h('button', { class: 'no', title: '复制楼层链接', onclick: () => copy(location.origin + '/post-' + id + '-' + Math.max(1, Math.ceil(f.floor / 10)) + '#' + f.floor) }, '#' + f.floor)),
       hlBody(f.body ? content(f.body) : markdown(f.m.markdown)),
-      h('div', { class: 'acts' }, act('upvote', 'up', 'upvoteCount', 'upvoted', '点赞'), act('like', 'leg', 'likeCount', 'liked', '投喂鸡腿'), act('dislike', 'down', 'dislikeCount', 'disliked', '反对'), h('button', { class: 'act', onclick: () => reply(f) }, ico('chat', 17), '回复'), h('button', { class: 'act', onclick: () => reply(f, true) }, ico('quote', 17), '引用'), mine && f.m.markdown != null && h('button', { class: 'act', onclick: () => compose({ edit: f.floor === 0 ? { post: id, rank: info.rank } : { comment: f.cid }, title: info.title, text: f.m.markdown, done: () => start(Math.max(1, Math.ceil(f.floor / 10)), f.floor) }) }, ico('edit', 17), '编辑')));
+      h('div', { class: 'acts' }, act('upvote', 'up', 'upvoteCount', 'upvoted', '点赞'), act('like', 'leg', 'likeCount', 'liked', '投喂鸡腿'), act('dislike', 'down', 'dislikeCount', 'disliked', '反对'), h('button', { class: 'act', onclick: () => reply(f) }, ico('chat', 17), '回复'), h('button', { class: 'act', onclick: () => reply(f, true) }, ico('quote', 17), '引用'), mine && f.m.markdown != null && h('button', { class: 'act', onclick: () => compose({ edit: f.floor === 0 ? { post: id, rank: info.rank } : { comment: f.cid }, title: info.title, text: f.m.markdown, done: () => ensureUpTo(Math.max(1, Math.ceil(f.floor / 10)), true, f.floor) }) }, ico('edit', 17), '编辑')));
     el._f = f; return el;
   }
-  // 同帖楼层链接：原地跳转
+  // 同帖楼层链接：原地跳转（不截断）
   wrap.addEventListener('click', e => { const a = e.target.closest?.('a[href]'); if (!a) return; const m = safeUrl(a.href)?.pathname.match(/^\/post-(\d+)/); if (m && +m[1] === id && /^#\d+$/.test(new URL(a.href).hash)) { e.preventDefault(); e.stopPropagation(); gotoFloor(+new URL(a.href).hash.slice(1)); } });
   const opBtn = ib('user', '只看楼主', () => { onlyOp = !onlyOp; opBtn.classList.toggle('on', onlyOp); for (const el of wrap.querySelectorAll('.fl')) el.hidden = !visible(el._f); toast(onlyOp ? '只看楼主' : '显示全部回复'); });
   const url = location.origin + '/post-' + id + '-1';
   const hTitle = h('h1', { class: 'fade' }, title || '');
   const topBtn = h('button', { class: 'float-btn', title: '回到顶部', 'aria-label': '回到顶部', onclick: () => box.scrollTo({ top: 0, behavior: 'smooth' }) }, ico('arrowUp', 18));
-  const jumpBtn = h('button', { class: 'float-btn', title: '跳转指定楼层 / 页码', 'aria-label': '跳转指定楼层', onclick: () => jump() }, ico('hash', 18));
-  const botBtn = h('button', { class: 'float-btn', title: '直达底部 / 最新回复', 'aria-label': '直达底部', onclick: () => { if (!info) return; if (hi < info.pages) start(info.pages, null, true).then(() => { box.scrollTop = box.scrollHeight; }); else box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); } }, ico('arrowDown', 18));
-  box.addEventListener('scroll', () => { hTitle.classList.toggle('show', box.scrollTop > hd.offsetHeight); topBtn.classList.toggle('show', box.scrollTop > 320); }, { passive: true });
-  const v = makeView({ title: title || '帖子', path: '/post-' + id + '-' + pg, head: head(hTitle, [opBtn, ib('more', '更多', () => menu('更多', [['link', '复制链接', () => copy(url)], ['hash', '跳到最后一页', () => info && start(info.pages, null, true).then(() => { box.scrollTop = box.scrollHeight; })], ['globe', '在官网打开（投票、管理等）', () => openOfficial('/post-' + id + '-' + hi)], ['ext', '用系统浏览器打开', () => post({ type: 'open', url }) ]]))]),
+  const jumpBtn = h('button', { class: 'float-btn', title: '定位到指定楼层 / 页码', 'aria-label': '定位到指定楼层', onclick: () => jump() }, ico('hash', 18));
+  const botBtn = h('button', { class: 'float-btn', title: '直达底部 / 最新回复', 'aria-label': '直达底部', onclick: async () => { if (!info) return; await ensureUpTo(info.pages, true); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); } }, ico('arrowDown', 18));
+  const v = makeView({ title: title || '帖子', path: '/post-' + id + '-' + initPage, head: head(hTitle, [opBtn, ib('more', '更多', () => menu('更多', [['link', '复制链接', () => copy(url)], ['hash', '直达最新回复', async () => { if (!info) return; await ensureUpTo(info.pages, true); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); }], ['globe', '在官网打开（投票、管理等）', () => openOfficial('/post-' + id + '-' + curPage)], ['ext', '用系统浏览器打开', () => post({ type: 'open', url }) ]]))]),
     body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column;position:relative' }, box, h('div', { class: 'float-ctl' }, topBtn, jumpBtn, botBtn), h('div', { class: 'bar' }, say, favBtn, pgBtn)) });
   // 帖子详情每 60 秒自动静默拉取最新回复，无感追加到底部
   const postTimer = setInterval(() => {
     if (!v.node.isConnected) return clearInterval(postTimer);
-    if (!info || busy || hi < info.pages) return;
+    if (!info || busy || ensuring || hi < info.pages) return;
     page('/post-' + id + '-' + info.pages).then(res => {
       if (!v.node.isConnected) return;
       const fresh = parsePost(res);
       setPostCache(id, info.pages, fresh);
       info = { ...fresh, op: fresh.op || info?.op };
-      addFloors(fresh, undefined, true);
+      addFloors(fresh, info.pages, true, false);
       drawHead();
       markRead(id, Math.max(fresh.replies || 0, (fresh.pages - 1) * 10, ...fresh.floors.map(f => f.floor)));
     }).catch(() => { });
   }, 60000);
-  v.postId = id; v.reply = reply; v.refresh = () => start(1, null, true); pull(box, () => start(1, null, true));
+  v.postId = id; v.reply = reply;
+  v.refresh = () => ensureUpTo(Math.max(hi || 1, curPage), true);
+  pull(box, () => reloadAll(curPage, null, true));
   v.revealFloor = async (fl, forceNet = true) => {
     const tp = fl ? Math.max(1, Math.ceil(fl / 10)) : (info?.pages || 1);
-    if (info && tp >= lo && tp <= hi) {
-      if (forceNet || (fl && !wrap.querySelector('[data-floor="' + fl + '"]'))) {
-        try {
-          const fresh = parsePost(await page('/post-' + id + '-' + tp));
-          setPostCache(id, tp, fresh);
-          info = { ...fresh, op: fresh.op || info?.op };
-          addFloors(fresh, undefined, true, false);
-          drawHead();
-          markRead(id, Math.max(fl || 0, fresh.replies || 0, (fresh.pages - 1) * 10, ...fresh.floors.map(f => f.floor)));
-        } catch { }
-      }
-      if (fl) focusFloor(fl);
-      return;
-    }
-    await start(tp, fl, forceNet);
+    await ensureUpTo(tp, forceNet, fl);
+    if (fl) focusFloor(fl);
+    else box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   };
-  const place = !floor && !force && pg === 1 && places.get(id);
-  start(pg, floor, force).then(() => { if (place > 10 && !bad) toast('上次读到 #' + place, '继续阅读', () => gotoFloor(place)); });
+  const place = !floor && !force && initPage === 1 && places.get(id);
+  ensureUpTo(initPage, force, floor).then(() => {
+    if (floor) focusFloor(floor);
+    else if (initPage > 1) focusPage(initPage);
+    if (place > 10 && !bad) toast('上次读到 #' + place, '继续阅读', () => gotoFloor(place));
+  });
   return v;
 }
 

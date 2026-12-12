@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window || window.__nsx || !/^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(location.hostname)) return;
-window.__nsx = { v: '1.2.4' };
+window.__nsx = { v: '1.2.5' };
 let ZOOM = 1; window.__nsx.zoom = z => { ZOOM = +z || 1; };
 const ON_IMG = /nodeimage\.com$/.test(location.hostname);
 const calls = new Map(); let callId = 0;
@@ -111,7 +111,7 @@ function useCSS(target, css) { try { target.adoptedStyleSheets = [...target.adop
 const dark = matchMedia('(prefers-color-scheme: dark)');
 function theme() {
   const d = S.theme === 'dark' || (S.theme === 'auto' && dark.matches);
-  host.toggleAttribute('dark', d); host.style.setProperty('--fs', S.fs + 'px'); post({ type: 'theme', dark: d });
+  host.toggleAttribute('dark', d); host.style.setProperty('--fs', S.fs + 'px'); post({ type: 'theme', dark: d, mode: S.theme });
   document.documentElement?.style.setProperty('background', d ? '#101411' : '#f3f5f2', 'important');
 }
 dark.addEventListener('change', theme);
@@ -251,14 +251,34 @@ const ask = (title, text, ok = '确定') => new Promise(res => {
 const menu = (title, items) => { const ov = sheet(title, h('div', { class: 'card f', style: 'margin:0' }, items.filter(Boolean).map(([i, t, fn]) => h('button', { class: 'li', onclick: () => { ov.close(); fn(); } }, ico(i), t)))); };
 async function copy(t) { try { await navigator.clipboard.writeText(t); } catch { const a = h('textarea', { value: t, style: 'position:fixed;opacity:0' }); root.append(a); a.select(); document.execCommand('copy'); a.remove(); } toast('已复制'); }
 const spin = () => h('div', { class: 'spin', role: 'status', 'aria-label': '加载中' });
+/* 骨架屏：和 iOS / 安卓启动画面（App.swift、MainActivity.java 的 Skeleton）同一套尺寸和样式，
+   光带按系统时钟对齐，原生启动画面淡出时接得上。改尺寸要三处一起改 */
+const SK = { lines: [2, 1, 1, 2, 1, 2, 1, 1, 2], t1: [.94, .72, .84, .97, .62, .9, .78, .68, .92], t2: [.46, 0, 0, .58, 0, .4, 0, 0, .52], au: [52, 44, 60, 48, 56, 40, 52, 46, 58], period: 1400 };
+const bar = (w, ht, r, extra = '') => h('i', { class: 'b', style: 'width:' + w + ';height:' + ht + 'px;border-radius:' + r + 'px;' + extra });
+function skWrap(...kids) {
+  const w = h('div', { class: 'skw', 'aria-hidden': 'true', style: 'animation-delay:-' + (Date.now() % SK.period) + 'ms' }, ...kids);
+  requestAnimationFrame(() => { for (const b of w.querySelectorAll('.b')) b.style.setProperty('--x', b.getBoundingClientRect().left + 'px'); });
+  return w;
+}
+function skRows(n = 9) {
+  return Array.from({ length: n }, (_, k) => { const i = k % SK.lines.length;
+    return h('div', { class: 'row sk' }, bar('38px', 38, 11, 'flex:none'), h('div', { class: 'grow' },
+      bar(SK.t1[i] * 100 + '%', 13, 6.5, 'display:block;margin:5px 0'), SK.lines[i] > 1 && bar(SK.t2[i] * 100 + '%', 13, 6.5, 'display:block;margin:5px 0'),
+      h('div', { style: 'display:flex;align-items:center;gap:10px;height:19px;margin-top:5px' }, bar('30px', 17, 6), bar(SK.au[i] + 'px', 11, 5.5), bar('34px', 11, 5.5), bar('64px', 11, 5.5)))); });
+}
+const skel = n => skWrap(...skRows(n));
+const skPin = () => skWrap(h('div', { class: 'pin' }, ico('pin', 16), '置顶与公告', bar('9px', 12, 3, 'margin-left:auto')));
+
 function errBox(e, retry) { return h('div', { class: 'err' }, h('div', {}, e.message || '出错了'), e.challenge ? btn('去完成验证', () => openOfficial(location.pathname), 's') : e.login ? btn('登录', login, 's') : null, retry && btn('重试', retry, e.challenge ? 'g' : 's'), e.net && (PLATFORM === 'mac' || PLATFORM === 'windows') && btn('网络设置', () => post({ type: 'network' }), 'g')); }
 function seg(opts, val, fn) { const el = h('div', { class: 'seg' }); const draw = () => el.replaceChildren(...opts.map(([k, t]) => h('button', { class: k === val ? 'on' : '', 'aria-pressed': String(k === val), onclick: () => { val = k; draw(); fn(k); } }, t))); draw(); return el; }
 function infinite(box, load, empty = '这里还没有内容') {
-  const list = h('div'), foot = h('div', { class: 'foot' }); let n = 1, busy = false, done = false, bad = false, gen = 0;
+  const list = h('div', { style: 'position:relative' }), foot = h('div', { class: 'foot' }); let n = 1, busy = false, done = false, bad = false, gen = 0;
   const io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) next(); }, { root: box, rootMargin: '700px' });
   async function next() {
-    if (busy || done || bad) return; busy = true; const g = gen, p = n; foot.replaceChildren(spin());
-    try { const r = await load(p); if (g !== gen) return; if (p === 1) list.replaceChildren(); list.append(...r.items); n++; done = !r.more; foot.replaceChildren(done ? (list.childElementCount ? '没有更多了' : empty) : ''); }
+    if (busy || done || bad) return; busy = true; const g = gen, p = n;
+    const first = p === 1 && !list.querySelector('.row:not(.sk)'); if (first && !list.querySelector('.skw')) list.replaceChildren(skel()); foot.replaceChildren(first ? '' : spin());
+    try { const r = await load(p); if (g !== gen) return;
+      if (p === 1) list.replaceChildren(); list.append(...r.items); n++; done = !r.more; foot.replaceChildren(done ? (list.childElementCount ? '没有更多了' : empty) : ''); }
     catch (e) { if (g !== gen) return; bad = true; if (p === 1) list.replaceChildren(); foot.replaceChildren(errBox(e, () => { bad = false; busy = false; next(); })); }
     finally { if (g === gen) { busy = false; if (!done && !bad) { io.unobserve(foot); io.observe(foot); } } }
   }
@@ -472,6 +492,7 @@ function FeedView() {
   const refresh = () => inf.reset();
   // 启动时的列表来自官网首页（有缓存，可能旧几分钟）：没往下翻就静默换成最新的，翻过了就提示有新动态
   const revalidate = () => { if (roots.feed?.box !== box) return; if (box.scrollTop < 40) refresh(); else check(); };
+  if (!cat) pins.replaceChildren(skPin());
   add(box, [pins, inf.els]); pull(box, refresh);
   const check = async () => { if (document.hidden || cur !== 'feed' || roots.feed?.box !== box) return; try { const r = parseFeed(await page(feedPath(1))); const s = r.list.filter(p => !p.pinned).map(p => p.id + ':' + p.replies).join(); if (firstSig && s !== firstSig) pill.hidden = false; } catch { } };
   const timer = setInterval(() => { if (roots.feed && roots.feed.box !== box) return clearInterval(timer); check(); }, 180000);
@@ -538,14 +559,14 @@ function PostView({ id, page: pg = 1, floor, title }) {
     foot.replaceChildren(hi < info.pages ? '' : '— 已经到底了 —');
   }
   async function load(n, where) {
-    if (busy) return; busy = true; bad = false; const g = gen; (where === 'top' ? above : foot).replaceChildren(spin());
-    try { const r = parsePost(await page('/post-' + id + '-' + n)); if (g !== gen) return; info = { ...r, op: r.op || info?.op }; if (where === 'top') lo = n; else hi = n; hTitle.textContent = r.title; addFloors(r, where); drawHead(); v.title = r.title; if (n === pg && where !== 'top') { document.title = r.title; history_ = [{ id, title: r.title, uid: r.op, cat: r.cat, at: Date.now() }, ...history_.filter(x => x.id !== id)].slice(0, 200); store.set('history', history_); } remember(reads, 'reads', id, Math.max(reads.get(id) || 0, (r.pages - 1) * 10, ...r.floors.map(f => f.floor))); }
-    catch (e) { if (g === gen) { bad = true; (where === 'top' ? above : foot).replaceChildren(errBox(e, () => { busy = false; load(n, where); })); } }
+    if (busy) return; busy = true; bad = false; const g = gen; (where === 'top' ? above : foot).replaceChildren(list.querySelector('.skw') ? '' : spin());
+    try { const r = parsePost(await page('/post-' + id + '-' + n)); if (g !== gen) return; list.querySelector('.skw')?.remove(); info = { ...r, op: r.op || info?.op }; if (where === 'top') lo = n; else hi = n; hTitle.textContent = r.title; addFloors(r, where); drawHead(); v.title = r.title; if (n === pg && where !== 'top') { document.title = r.title; history_ = [{ id, title: r.title, uid: r.op, cat: r.cat, at: Date.now() }, ...history_.filter(x => x.id !== id)].slice(0, 200); store.set('history', history_); } remember(reads, 'reads', id, Math.max(reads.get(id) || 0, (r.pages - 1) * 10, ...r.floors.map(f => f.floor))); }
+    catch (e) { if (g === gen) { bad = true; list.querySelector('.skw')?.remove(); (where === 'top' ? above : foot).replaceChildren(errBox(e, () => { busy = false; load(n, where); })); } }
     finally { if (g === gen) { busy = false; if (!bad) { io.unobserve(foot); io.observe(foot); } } }
   }
   const prev = () => lo > 1 && load(lo - 1, 'top');
   const io = new IntersectionObserver(es => { if (info && !busy && !bad && hi < info.pages && es.some(e => e.isIntersecting)) load(hi + 1); }, { root: box, rootMargin: '900px' }); io.observe(foot);
-  async function start(p, fl) { gen++; busy = false; pg = lo = hi = p; seen = new Set(); list.replaceChildren(); hotBox.replaceChildren(); wrap.querySelector('[data-floor="0"]')?.remove(); box.scrollTop = 0; await load(p); if (fl) focusFloor(fl); }
+  async function start(p, fl) { gen++; busy = false; pg = lo = hi = p; seen = new Set(); list.replaceChildren(skWrap(h('div', { class: 'fl' }, h('div', { class: 'fh' }, bar('38px', 38, 11, 'flex:none'), h('div', { class: 'grow' }, bar('96px', 14, 7, 'display:block;margin:3px 0 8px'), bar('64px', 11, 5.5, 'display:block'))), ...[.96, .9, .97, .72, .88, .5].map(w => bar(w * 100 + '%', 13, 6.5, 'display:block;margin:11px 0'))))); hotBox.replaceChildren(); wrap.querySelector('[data-floor="0"]')?.remove(); box.scrollTop = 0; await load(p); if (fl) focusFloor(fl); }
   function focusFloor(n) { const el = wrap.querySelector('[data-floor="' + n + '"]'); if (!el) return false; el.scrollIntoView({ block: 'start' }); el.classList.remove('hi'); void el.offsetWidth; el.classList.add('hi'); return true; }
   function gotoFloor(n) { if (!focusFloor(n)) start(Math.max(1, Math.ceil(n / 10)), n); }
   let st; box.addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => { const top = box.getBoundingClientRect().top; const el = [...list.querySelectorAll('.fl')].find(x => !x.hidden && x.getBoundingClientRect().bottom > top + 40); if (el && box.scrollTop > 500) remember(places, 'places', id, +el.dataset.floor, 500); }, 400); }, { passive: true });
@@ -645,7 +666,7 @@ function MsgsView() {
   if (!me) return { head: head('消息', null, true), body: needView(), onshow() { if (me) go('msgs', true); } };
   let kind = unread.message && !unread.atMe && !unread.reply ? 'message' : unread.atMe && !unread.reply ? 'at-me' : 'reply-to-me'; const box = h('div', { class: 'scroll' });
   async function load() {
-    box.replaceChildren(spin()); const k = kind;
+    const sk = box.querySelector('.row:not(.sk)') ? null : skel(); box.replaceChildren(sk || spin()); const k = kind;
     try {
       const j = await api('/api/notification/' + k + '/list'); if (k !== kind) return; let els;
       if (k === 'message') {

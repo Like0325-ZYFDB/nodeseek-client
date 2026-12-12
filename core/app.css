@@ -1,7 +1,7 @@
 :host{all:initial;position:fixed;inset:0;z-index:2147483000;display:block;color-scheme:light;
---bg:#f3f5f2;--card:#fff;--ink:#1b211d;--sub:#6d766f;--faint:#a2aaa4;--line:#e4e8e3;--hover:#edf1ec;--ac:#1d8f50;--acs:#e2f3e9;--on:#fff;--red:#d5483d;--code:#f2f5f1;--sh:0 10px 40px #0a1f1226;
+--sk1:#f9fbf8;--bg:#f3f5f2;--card:#fff;--ink:#1b211d;--sub:#6d766f;--faint:#a2aaa4;--line:#e4e8e3;--hover:#edf1ec;--ac:#1d8f50;--acs:#e2f3e9;--on:#fff;--red:#d5483d;--code:#f2f5f1;--sh:0 10px 40px #0a1f1226;
 --fs:16px;--sab:env(safe-area-inset-bottom,0px);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei UI","Noto Sans CJK SC",Roboto,sans-serif;color:var(--ink);-webkit-text-size-adjust:100%}
-:host([dark]){color-scheme:dark;--bg:#101411;--card:#181d19;--ink:#e6ebe7;--sub:#939d96;--faint:#646e67;--line:#272e29;--hover:#202722;--ac:#4fc388;--acs:#1b3527;--on:#08150d;--red:#f07b70;--code:#121713;--sh:0 10px 40px #000a}
+:host([dark]){color-scheme:dark;--sk1:#2b332d;--bg:#101411;--card:#181d19;--ink:#e6ebe7;--sub:#939d96;--faint:#646e67;--line:#272e29;--hover:#202722;--ac:#4fc388;--acs:#1b3527;--on:#08150d;--red:#f07b70;--code:#121713;--sh:0 10px 40px #000a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 button,input,textarea,select{font:inherit;color:inherit;background:none;border:0;margin:0;padding:0;outline:0}
 button{cursor:pointer;-webkit-user-select:none;user-select:none}
@@ -101,3 +101,9 @@ mark{background:#ffe58a;color:#3b2f00;border-radius:4px;padding:0 2px}.tag.note{
 .app.rail{grid-template:minmax(0,1fr)/minmax(0,1fr)}.app.rail .A,.app.rail .B{border-right:1px solid var(--line)}.app.rail .B{grid-area:1/1}.app.rail .tabs{position:absolute;right:0;top:calc(var(--oh) + 14px);width:env(safe-area-inset-right,0px);flex-direction:column;border:0;padding:0;background:none;z-index:7}.app.rail .tab{flex:0 0 68px;width:100%}
 .app.rail .tabs{grid-area:auto}.app.rail .A .scroll{padding-bottom:var(--sab)}
 @media(hover:none){::-webkit-scrollbar{width:0;height:0}}@media(max-width:859px){.row.sel{background:var(--card)}}
+
+/* 骨架屏（尺寸见 app.js 的 SK，和原生启动画面一致）。数据到了直接替换：iOS WebKit 给这些行做入场动画会把合成层位置算错 */
+@property --sk{syntax:'<length>';inherits:true;initial-value:0px}
+.skw{animation:skm 1.4s linear infinite;pointer-events:none}@keyframes skm{from{--sk:0px}to{--sk:200vw}}
+.skw .b{display:inline-block;flex:none;background:var(--hover) linear-gradient(90deg,var(--hover) 35%,var(--sk1) 50%,var(--hover) 65%) no-repeat;background-size:200vw 100%;background-position:calc(var(--sk) - 100vw - var(--x,0px)) 0}
+.row.sk{cursor:default}.skw .pin{color:var(--sub)}

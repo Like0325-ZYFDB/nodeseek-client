@@ -1,10 +1,11 @@
-const { app, BrowserWindow, net, session, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, net, session, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage, screen, Tray } = require('electron');
 const path = require('path'), fs = require('fs');
 const HOME = 'https://www.nodeseek.com/', MAC = process.platform === 'darwin';
 const own = u => { try { const x = new URL(u); return x.protocol === 'https:' && /^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(x.hostname); } catch { return false; } };
 const isMail = u => { try { return /(^|\.)seek\.li$/.test(new URL(u).hostname); } catch { return true; } };
 const external = u => { try { if (['https:', 'http:', 'mailto:'].includes(new URL(u).protocol)) shell.openExternal(u); } catch { } };
-let win, quitting = false;
+let win, tray = null, quitting = false;
+const activeNotifs = new Set();
 if (!app.requestSingleInstanceLock()) app.quit();
 app.setAppUserModelId('app.nodeseek.client.desktop');
 const stateFile = () => path.join(app.getPath('userData'), 'window.json');
@@ -13,7 +14,24 @@ const zoomFile = () => path.join(app.getPath('userData'), 'zoom.txt'), ZS = [0.8
 let zoom = 1; try { const z = Number(fs.readFileSync(zoomFile(), 'utf8')); if (z >= 0.5 && z <= 3) zoom = z; } catch { }
 function setZoom(z) { if (!(z >= 0.5 && z <= 3)) return; zoom = z; if (win) { win.webContents.setZoomFactor(z); win.webContents.send('nsx-cmd', 'zoom', z); } try { fs.writeFileSync(zoomFile(), String(z)); } catch { } }
 const zoomStep = d => setZoom(d === 0 ? 1 : d > 0 ? ZS.find(x => x > zoom + 0.001) || zoom : [...ZS].reverse().find(x => x < zoom - 0.001) || zoom);
-const cmd = c => { if (!win) create(); win.show(); win.webContents.send('nsx-cmd', c); };
+const showWin = () => { if (!win) create(); if (win.isMinimized()) win.restore(); win.show(); win.focus(); };
+const cmd = c => { showWin(); win.webContents.send('nsx-cmd', c); };
+function createTray() {
+  if (MAC || tray) return;
+  const icon = nativeImage.createFromPath(path.join(__dirname, 'build/icon.png')).resize({ width: 16, height: 16 });
+  tray = new Tray(icon);
+  tray.setToolTip('NodeSeek');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '显示主窗口', click: showWin },
+    { label: '查看消息', click: () => cmd('msgs') },
+    { label: '发帖', click: () => cmd('compose') },
+    { type: 'separator' },
+    { label: '设置', click: () => cmd('settings') },
+    { type: 'separator' },
+    { label: '退出 NodeSeek', click: () => { quitting = true; app.quit(); } }
+  ]));
+  tray.on('click', showWin);
+}
 
 /* 加密直连（实验）：DoH + ECH，默认关闭。开关放在本地窗口里，网站打不开时也能进 */
 const netFile = () => path.join(app.getPath('userData'), 'network.json');
@@ -58,7 +76,7 @@ function create() {
   });
   if (st.max) win.maximize();
   const save = () => { try { if (!win.isMinimized()) fs.writeFileSync(stateFile(), JSON.stringify({ ...win.getNormalBounds(), max: win.isMaximized() })); } catch { } };
-  win.on('close', e => { save(); if (MAC && !quitting) { e.preventDefault(); win.hide(); } });
+  win.on('close', e => { save(); if (!quitting) { e.preventDefault(); win.hide(); } });
   win.on('closed', () => { win = null; });
   const wc = win.webContents;
   wc.setWindowOpenHandler(({ url }) => {
@@ -101,14 +119,34 @@ async function imageHost(m) {
 ipcMain.on('nsx', (e, m) => {
   if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame || !own(e.senderFrame.url) || isMail(e.senderFrame.url)) return;
   if (/^img\./.test(m.type)) { const s = e.sender; imageHost(m).then(v => !s.isDestroyed() && s.send('nsx-reply', m.id, true, v), x => !s.isDestroyed() && s.send('nsx-reply', m.id, false, x.message)); return; }
-  if (m.type === 'unread') { const n = Number(m.count) || 0; if (MAC) app.setBadgeCount(n); win.setTitle(n ? `(${n}) NodeSeek` : 'NodeSeek'); }
-  if (m.type === 'notify' && !win.isFocused()) { const n = new Notification({ title: String(m.title), body: String(m.body) }); n.on('click', () => { if (!win) return; win.show(); win.focus(); if (Number.isSafeInteger(m.post)) win.webContents.send('nsx-cmd', 'open', m.post); }); n.show(); if (!MAC) win.flashFrame(true); }
+  if (m.type === 'unread') { const n = Number(m.count) || 0; if (MAC) app.setBadgeCount(n); win.setTitle(n ? `(${n}) NodeSeek` : 'NodeSeek'); if (tray && !tray.isDestroyed()) tray.setToolTip(n ? `NodeSeek · ${n} 条未读消息` : 'NodeSeek'); }
+  if (m.type === 'notify' && (m.force || !(m.inMsgs && win.isFocused() && win.isVisible()))) {
+    if (Notification.isSupported()) {
+      const n = new Notification({
+        title: String(m.title || 'NodeSeek'),
+        body: String(m.body || ''),
+        icon: path.join(__dirname, 'build/icon.png'),
+        silent: false
+      });
+      activeNotifs.add(n);
+      const drop = () => activeNotifs.delete(n);
+      n.on('close', drop);
+      n.on('click', () => {
+        drop();
+        showWin();
+        if (Number.isSafeInteger(m.post)) win.webContents.send('nsx-cmd', 'open', m.post);
+        else if (m.openMsgs) win.webContents.send('nsx-cmd', 'msgs', typeof m.openMsgs === 'string' ? m.openMsgs : '');
+      });
+      n.show();
+    }
+    if (!MAC && (!win.isFocused() || !win.isVisible())) win.flashFrame(true);
+  }
   if (m.type === 'open') external(m.url);
   if (m.type === 'network') openNet();
   if (m.type === 'zoom') setZoom(ZS.includes(Number(m.v)) ? Number(m.v) : 1);
 });
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
-app.on('before-quit', () => { quitting = true; });
+app.on('second-instance', showWin);
+app.on('before-quit', () => { quitting = true; if (tray && !tray.isDestroyed()) tray.destroy(); });
 app.on('activate', () => { if (win) win.show(); else create(); });
 app.on('window-all-closed', () => { if (!MAC) app.quit(); });
 app.whenReady().then(async () => {
@@ -121,5 +159,6 @@ app.whenReady().then(async () => {
     { label: '显示', submenu: [M('刷新列表', 'CmdOrCtrl+R', 'refresh'), M('返回', 'CmdOrCtrl+[', 'back'), { label: '回到首页', accelerator: 'CmdOrCtrl+Shift+H', click: () => win?.loadURL(HOME) }, { role: 'forceReload', label: '重新载入' }, { type: 'separator' }, { label: '放大', accelerator: 'CmdOrCtrl+Plus', click: () => zoomStep(1) }, { label: '缩小', accelerator: 'CmdOrCtrl+-', click: () => zoomStep(-1) }, { label: '实际大小', accelerator: 'CmdOrCtrl+0', click: () => zoomStep(0) }, { role: 'togglefullscreen', label: '全屏' }] },
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'close', label: '关闭' }] }
   ]));
+  createTray();
   create();
 });

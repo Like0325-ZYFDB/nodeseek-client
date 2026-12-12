@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window || window.__nsx || !/^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(location.hostname)) return;
-window.__nsx = { v: '1.2.1' };
+window.__nsx = { v: '1.2.2' };
 let ZOOM = 1; window.__nsx.zoom = z => { ZOOM = +z || 1; };
 const ON_IMG = /nodeimage\.com$/.test(location.hostname);
 const calls = new Map(); let callId = 0;

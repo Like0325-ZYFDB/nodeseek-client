@@ -1,4 +1,4 @@
-const { app, BrowserWindow, net, session, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, dialog, net, session, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage, screen } = require('electron');
 const path = require('path'), fs = require('fs');
 const HOME = 'https://www.nodeseek.com/', MAC = process.platform === 'darwin';
 const own = u => { try { const x = new URL(u); return x.protocol === 'https:' && /^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(x.hostname); } catch { return false; } };
@@ -6,6 +6,37 @@ const isMail = u => { try { return /(^|\.)seek\.li$/.test(new URL(u).hostname); 
 const external = u => { try { if (['https:', 'http:', 'mailto:'].includes(new URL(u).protocol)) shell.openExternal(u); } catch { } };
 let win, quitting = false;
 if (!app.requestSingleInstanceLock()) app.quit();
+/* 去掉 UA 里的 Electron/应用名：seek.li 的 WAF 会把它当机器人反复验证，导致登录失败 */
+app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|NodeSeek|nodeseek-desktop)\/\S+/gi, '');
+
+/* NodeSeek Connect 授权保护：官方每天只给 10 次，网页登录出错时可能在后台反复跳授权页把额度耗光。
+   窗口不可见时一律拦截；10 分钟内第 3 次起必须用户确认。 */
+const isConnect = u => { try { const x = new URL(u); return /^(www\.)?nodeseek\.com$/.test(x.hostname) && /^\/connect(\/|$)/.test(x.pathname); } catch { return false; } };
+let connectLog = [], connectAsking = false;
+function guardConnect(e, wc, url, again = () => wc.loadURL(url)) {
+  if (!isConnect(url) || isConnect(wc.getURL())) return; // 授权页内部的跳转不算新的授权
+  const bw = BrowserWindow.fromWebContents(wc), now = Date.now();
+  connectLog = connectLog.filter(t => now - t < 10 * 60e3);
+  if (bw && bw.isVisible() && !bw.isMinimized() && connectLog.length < 2) { connectLog.push(now); return; }
+  e.preventDefault();
+  const stop = () => { if (!wc.isDestroyed() && wc === win?.webContents) wc.loadURL(HOME); }; // 回首页，打断邮箱页的重试循环
+  if (!bw || !bw.isVisible() || bw.isMinimized()) return void (bw && !wc.isDestroyed() && (wc === win?.webContents ? stop() : bw.close()));
+  if (connectAsking || wc.isDestroyed()) return;
+  connectAsking = true;
+  dialog.showMessageBox(bw, {
+    type: 'warning', buttons: ['取消', '继续授权'], defaultId: 0, cancelId: 0,
+    message: '短时间内反复请求 NodeSeek 授权',
+    detail: 'NodeSeek Connect 每天只能授权 10 次。10 分钟内已经授权了 ' + connectLog.length + ' 次，可能是登录出错在自动重试。\n如果一直登录不上，请先停止，改用浏览器登录论坛邮箱。'
+  }).then(r => {
+    connectAsking = false;
+    if (r.response === 1 && !wc.isDestroyed()) { connectLog = [Date.now()]; again(); }
+    else if (!wc.isDestroyed()) { if (wc === win?.webContents) stop(); else BrowserWindow.fromWebContents(wc)?.close(); }
+  }, () => { connectAsking = false; });
+}
+app.on('web-contents-created', (_, wc) => {
+  wc.on('will-navigate', (e, url) => guardConnect(e, wc, url));
+  wc.on('will-redirect', (e, url, inPlace, main) => { if (main) guardConnect(e, wc, url); });
+});
 app.setAppUserModelId('app.nodeseek.client.desktop');
 const stateFile = () => path.join(app.getPath('userData'), 'window.json');
 /* 界面缩放：Ctrl/⌘ +、-、0，Ctrl+滚轮，或设置里选；重启后保留 */
@@ -46,6 +77,35 @@ ipcMain.handle('net-set', async (e, c) => {
   const msg = await testNet(v); if (win && /^(✓|连接成功|已关闭加密直连，网络)/.test(msg) && !own(win.webContents.getURL())) win.loadURL(HOME); return msg;
 });
 
+/* 授权弹窗：图床（nodeimage.com）和论坛邮箱（seek.li）都用弹窗打开 nodeseek.com/connect，
+   授权结果靠弹窗传回原页面，必须保留成真正的弹窗，改成主窗口跳转会导致登录失败、反复授权 */
+function authPopup(wc, url) {
+  if (!((/^https:\/\/(www\.)?nodeimage\.com\//.test(wc.getURL()) || isMail(wc.getURL())) && own(url) && !isMail(url))) return null;
+  let denied = false; guardConnect({ preventDefault: () => { denied = true; } }, wc, url, () => { connectLog = []; }); // 弹窗被拦：确认后请用户再点一次登录
+  if (denied) return { action: 'deny' };
+  return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 680, parent: BrowserWindow.fromWebContents(wc) || win, titleBarStyle: 'default', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } } };
+}
+/* 论坛邮箱用独立窗口（普通标题栏）：主窗口的标题栏是隐藏的，红绿灯会挡住邮箱左上角的按钮 */
+let mailWin;
+function openMail(url) {
+  if (mailWin) { if (!isMail(mailWin.webContents.getURL())) mailWin.loadURL(url); mailWin.show(); return mailWin.focus(); }
+  mailWin = new BrowserWindow({
+    width: 1180, height: 800, minWidth: 420, minHeight: 560, title: '论坛邮箱', autoHideMenuBar: true, show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#101411' : '#f3f5f2', ...(MAC ? {} : { icon: path.join(__dirname, 'build/icon.png') }),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
+  });
+  const wc = mailWin.webContents;
+  mailWin.once('ready-to-show', () => mailWin?.show());
+  mailWin.on('closed', () => { mailWin = null; });
+  // 回论坛（页面右侧的「‹ 论坛」按钮、论坛链接）：关掉邮箱窗口，回到主窗口
+  const toForum = url => { if (!win) create(); if (new URL(url).pathname !== '/') win.loadURL(url); win.show(); win.focus(); mailWin?.close(); };
+  wc.setWindowOpenHandler(({ url }) => authPopup(wc, url) || (isMail(url) ? wc.loadURL(url) : own(url) ? toForum(url) : external(url), { action: 'deny' }));
+  wc.on('will-navigate', (e, url) => { if (isMail(url) || isConnect(url)) return; e.preventDefault(); own(url) ? toForum(url) : external(url); });
+  wc.on('will-redirect', (e, url, inPlace, main) => { if (main && !own(url)) { e.preventDefault(); external(url); } });
+  wc.on('context-menu', (_, p) => contextMenu(wc, p));
+  mailWin.loadURL(url);
+}
+
 function create() {
   let st = {}; try { st = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { }
   if (st.x != null && !screen.getAllDisplays().some(d => { const a = d.workArea; return st.x < a.x + a.width - 80 && st.x + (st.width || 0) > a.x + 80 && st.y >= a.y - 20 && st.y < a.y + a.height - 80; })) { delete st.x; delete st.y; }
@@ -61,14 +121,11 @@ function create() {
   win.on('close', e => { save(); if (MAC && !quitting) { e.preventDefault(); win.hide(); } });
   win.on('closed', () => { win = null; });
   const wc = win.webContents;
-  wc.setWindowOpenHandler(({ url }) => {
-    // 图床授权弹窗：nodeimage.com → nodeseek.com/connect
-    if (/^https:\/\/(www\.)?nodeimage\.com\//.test(wc.getURL()) && own(url)) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 640, parent: win, titleBarStyle: 'default', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } } };
-    if (own(url)) win.loadURL(url); else external(url); return { action: 'deny' }; });
+  wc.setWindowOpenHandler(({ url }) => authPopup(wc, url) || (isMail(url) ? openMail(url) : own(url) ? win.loadURL(url) : external(url), { action: 'deny' }));
   wc.on('did-finish-load', () => { if (own(wc.getURL())) { wc.setZoomFactor(zoom); wc.send('nsx-cmd', 'zoom', zoom); } });
   wc.on('zoom-changed', (_, d) => zoomStep(d === 'in' ? 1 : -1));
   wc.on('before-input-event', (e, i) => { if (i.type !== 'keyDown' || !(MAC ? i.meta : i.control) || i.alt) return; const d = { '=': 1, '+': 1, '-': -1, '_': -1, '0': 0 }[i.key]; if (d !== undefined && !(i.key === '0' && i.shift)) { e.preventDefault(); zoomStep(d); } });
-  wc.on('will-navigate', (e, url) => { if (url === 'nsx://network') { e.preventDefault(); return openNet(); } if (!own(url)) { e.preventDefault(); external(url); } });
+  wc.on('will-navigate', (e, url) => { if (url === 'nsx://network') { e.preventDefault(); return openNet(); } if (isMail(url)) { e.preventDefault(); return openMail(url); } if (!own(url)) { e.preventDefault(); external(url); } });
   wc.on('will-redirect', (e, url, inPlace, main) => { if (main && !own(url)) { e.preventDefault(); external(url); } });
   wc.on('did-fail-load', (_, code, desc, url, main) => {
     if (!main || code === -3) return;
@@ -76,16 +133,18 @@ function create() {
     win?.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   });
   wc.on('render-process-gone', (_, d) => { if (d.reason !== 'clean-exit') win?.reload(); });
-  wc.on('context-menu', (_, p) => {
+  wc.on('context-menu', (_, p) => contextMenu(wc, p));
+  win.loadURL(HOME);
+}
+function contextMenu(wc, p) {
     const t = [];
     if (p.isEditable) t.push({ role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' });
     else if (p.selectionText) t.push({ role: 'copy', label: '复制' });
     if (p.linkURL) t.push({ label: '用浏览器打开链接', click: () => external(p.linkURL) });
     if (p.mediaType === 'image') t.push({ label: '复制图片', click: () => wc.copyImageAt(p.x, p.y) }, { label: '用浏览器打开图片', click: () => external(p.srcURL) });
     if (t.length) Menu.buildFromTemplate(t).popup();
-  });
-  win.loadURL(HOME);
 }
+
 /* NodeImage 图床：密钥只保存在主进程 */
 const keyFile = () => path.join(app.getPath('userData'), 'nodeimage.key');
 const readKey = () => { try { const b = fs.readFileSync(keyFile()); return MAC ? b.toString() : safeStorage.decryptString(b); } catch { return null; } };

@@ -58,7 +58,9 @@ public class MainActivity extends Activity {
 
     private class Client extends WebViewClient {
         @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
-            Uri u = r.getUrl(); if (!r.isForMainFrame() || page(u.getHost()) && "https".equals(u.getScheme())) return false;
+            Uri u = r.getUrl();
+            if (r.isForMainFrame() && isConnect(u) && !(w.getUrl() != null && isConnect(Uri.parse(w.getUrl()))) && !allowConnect()) { if (w == web) askConnect(u); else main.post(() -> { if (popup != null) { popup.dismiss(); popup = null; } }); return true; }
+            if (!r.isForMainFrame() || page(u.getHost()) && "https".equals(u.getScheme())) return false;
             external(u); return true;
         }
         @Override public void onPageStarted(WebView w, String url, android.graphics.Bitmap f) { if (w == web) { String h = Uri.parse(url).getHost(); currentHost = h == null ? "" : h; inject(w); } }
@@ -70,12 +72,30 @@ public class MainActivity extends Activity {
         }
         @Override public boolean onRenderProcessGone(WebView w, RenderProcessGoneDetail d) { recreate(); return true; }
     }
+    /* NodeSeek Connect 授权保护：官方每天只给 10 次，网页登录出错时可能在后台反复跳授权页把额度耗光。
+       应用不在前台时一律拦截；10 分钟内第 3 次起必须用户确认。 */
+    private final java.util.ArrayList<Long> connectLog = new java.util.ArrayList<>(); private boolean resumed, askingConnect;
+    static boolean isConnect(Uri u) { String h = u.getHost(), p = u.getPath(); return ("nodeseek.com".equals(h) || "www.nodeseek.com".equals(h)) && p != null && (p.equals("/connect") || p.startsWith("/connect/")); }
+    private boolean allowConnect() {
+        long now = SystemClock.elapsedRealtime(); connectLog.removeIf(t -> now - t >= 600_000);
+        if (!resumed || connectLog.size() >= 2) return false; connectLog.add(now); return true;
+    }
+    private void askConnect(Uri u) {
+        if (!resumed) { web.loadUrl(HOME); return; }
+        if (askingConnect) return; askingConnect = true;
+        new AlertDialog.Builder(this).setTitle("短时间内反复请求 NodeSeek 授权")
+            .setMessage("NodeSeek Connect 每天只能授权 10 次。10 分钟内已经授权了 " + connectLog.size() + " 次，可能是登录出错在自动重试。\n如果一直登录不上，请先停止，改用浏览器登录论坛邮箱。")
+            .setNegativeButton("取消", (d, i) -> web.loadUrl(HOME))
+            .setPositiveButton("继续授权", (d, i) -> { connectLog.clear(); connectLog.add(SystemClock.elapsedRealtime()); web.loadUrl(u.toString()); })
+            .setOnDismissListener(d -> askingConnect = false).setCancelable(false).show();
+    }
     private void inject(WebView w) { if (page(currentHost)) w.evaluateJavascript(js, null); }
     private void external(Uri u) { String s = u.getScheme(); if (!"https".equals(s) && !"http".equals(s) && !"mailto".equals(s)) return; try { startActivity(new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); } catch (ActivityNotFoundException ignored) { Toast.makeText(this, "没有可以打开链接的应用", Toast.LENGTH_SHORT).show(); } }
 
     private class Chrome extends WebChromeClient {
         @Override public boolean onCreateWindow(WebView w, boolean dialog, boolean gesture, Message msg) {
-            boolean img = currentHost.endsWith("nodeimage.com");
+            // 授权弹窗：图床和论坛邮箱都靠弹窗把授权结果传回原页面，不能改成主窗口跳转
+            boolean img = currentHost.endsWith("nodeimage.com") || currentHost.equals("seek.li") || currentHost.endsWith(".seek.li");
             WebView c = new WebView(MainActivity.this); setup(c);
             if (img) { // 图床授权弹窗
                 popup = new Dialog(MainActivity.this, android.R.style.Theme_DeviceDefault_Light_NoActionBar); popup.setContentView(c); popup.setOnDismissListener(x -> c.destroy()); popup.show();
@@ -104,8 +124,8 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         web.evaluateJavascript("!!(window.__nsx&&window.__nsx.back&&window.__nsx.back())", v -> { if ("true".equals(v)) return; if (web.canGoBack() && !"https://www.nodeseek.com/".equals(web.getUrl())) web.goBack(); else moveTaskToBack(true); });
     }
-    @Override protected void onPause() { super.onPause(); web.onPause(); CookieManager.getInstance().flush(); }
-    @Override protected void onResume() { super.onResume(); web.onResume(); }
+    @Override protected void onPause() { super.onPause(); resumed = false; web.onPause(); CookieManager.getInstance().flush(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; web.onResume(); }
     @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
 
     private class Bridge {

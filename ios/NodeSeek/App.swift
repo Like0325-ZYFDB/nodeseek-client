@@ -124,15 +124,32 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     private func reply(_ id: Int, _ ok: Bool, _ value: Any) {
         web.callAsyncJavaScript("window.__nsx && window.__nsx.reply(id, ok, v)", arguments: ["id": id, "ok": ok, "v": value], in: nil, in: .page, completionHandler: nil)
     }
-    /// 图床授权用的弹窗（nodeimage.com → nodeseek.com/connect）
+    /// 授权弹窗（图床 nodeimage.com、论坛邮箱 seek.li → nodeseek.com/connect）
     private var popup: UIViewController?
     func webViewDidClose(_ w: WKWebView) { if w !== web { popup?.dismiss(animated: true); popup = nil } }
 
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let u = a.request.url, a.targetFrame?.isMainFrame ?? false else { return decisionHandler(.allow) }
+        if ConnectGuard.isConnect(u), !ConnectGuard.isConnect(w.url), !ConnectGuard.allow() {
+            decisionHandler(.cancel); if w === web { askConnect(u) }; return
+        }
         let h = u.host ?? "", own = Self.trusted(h) || Self.isMail(h)
         if !own, a.navigationType == .linkActivated || !["http", "https", "about"].contains(u.scheme ?? "") { UIApplication.shared.open(u); return decisionHandler(.cancel) }
         decisionHandler(.allow)
+    }
+    /// 授权被拦截：在前台就问用户，在后台直接回首页打断重试
+    private var askingConnect = false
+    private func askConnect(_ u: URL, popup: Bool = false) {
+        guard UIApplication.shared.applicationState == .active else { web.load(URLRequest(url: home)); return }
+        guard !askingConnect, presentedViewController == nil else { return }
+        askingConnect = true
+        let a = UIAlertController(title: "短时间内反复请求 NodeSeek 授权", message: "NodeSeek Connect 每天只能授权 10 次。10 分钟内已经授权了 \(ConnectGuard.recent) 次，可能是登录出错在自动重试。\n如果一直登录不上，请先停止，改用浏览器登录论坛邮箱。", preferredStyle: .alert)
+        a.addAction(.init(title: "取消", style: .cancel) { [weak self] _ in guard let self else { return }; self.askingConnect = false; self.web.load(URLRequest(url: self.home)) })
+        a.addAction(.init(title: "继续授权", style: .default) { [weak self] _ in
+            self?.askingConnect = false
+            if popup { ConnectGuard.reset() } else { ConnectGuard.confirmed(); self?.web.load(URLRequest(url: u)) } // 弹窗授权：放开后请用户再点一次登录
+        })
+        present(a, animated: true)
     }
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) { crashes = 0; spinner.stopAnimating(); cover.isHidden = true }
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { fail(e) }
@@ -141,9 +158,12 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
 
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
         if let u = a.request.url, let s = u.scheme, ["http", "https"].contains(s) {
-            if w.url?.host?.hasSuffix("nodeimage.com") == true, Self.trusted(u.host ?? "") {
+            // 授权弹窗：图床和论坛邮箱都靠弹窗把授权结果传回原页面，不能改成主窗口跳转
+            let from = w.url?.host ?? ""
+            if from.hasSuffix("nodeimage.com") || Self.isMail(from), Self.trusted(u.host ?? "") {
+                if ConnectGuard.isConnect(u), !ConnectGuard.wouldAllow() { askConnect(u, popup: true); return nil }
                 let child = WKWebView(frame: .zero, configuration: c); child.uiDelegate = self; child.navigationDelegate = PopupNav.shared
-                let vc = UIViewController(); vc.view = child; vc.title = "授权图床"
+                let vc = UIViewController(); vc.view = child; vc.title = "NodeSeek 授权"
                 vc.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak vc] _ in vc?.dismiss(animated: true) })
                 popup = vc; present(UINavigationController(rootViewController: vc), animated: true); return child
             }
@@ -167,7 +187,31 @@ private final class Weak: NSObject, WKScriptMessageHandler {
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { t?.userContentController(c, didReceive: m) }
 }
 
-final class PopupNav: NSObject, WKNavigationDelegate { static let shared = PopupNav() }
+final class PopupNav: NSObject, WKNavigationDelegate {
+    static let shared = PopupNav()
+    func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if a.targetFrame?.isMainFrame ?? false, let u = a.request.url, ConnectGuard.isConnect(u), !ConnectGuard.isConnect(w.url), !ConnectGuard.allow() { return decisionHandler(.cancel) }
+        decisionHandler(.allow)
+    }
+}
+
+/// NodeSeek Connect 授权保护：官方每天只给 10 次，网页登录出错时可能在后台反复跳授权页把额度耗光。
+/// 应用不在前台时一律拦截；10 分钟内第 3 次起必须用户确认。
+@MainActor enum ConnectGuard {
+    private static var log: [Date] = []
+    static var recent: Int { log.count }
+    static func isConnect(_ u: URL?) -> Bool {
+        guard let u else { return false }
+        let h = u.host ?? ""; return (h == "nodeseek.com" || h == "www.nodeseek.com") && (u.path == "/connect" || u.path.hasPrefix("/connect/"))
+    }
+    static func wouldAllow() -> Bool {
+        let now = Date(); log = log.filter { now.timeIntervalSince($0) < 600 }
+        return UIApplication.shared.applicationState == .active && log.count < 2
+    }
+    static func allow() -> Bool { guard wouldAllow() else { return false }; log.append(Date()); return true }
+    static func confirmed() { log = [Date()] }
+    static func reset() { log = [] }
+}
 
 /// NodeImage 图床：密钥只保存在钥匙串，网页拿不到
 enum ImageHost {

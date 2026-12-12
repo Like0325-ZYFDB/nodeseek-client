@@ -71,7 +71,12 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         NSLayoutConstraint.deactivate(on ? edgeSafe : edgeFull); NSLayoutConstraint.activate(on ? edgeFull : edgeSafe)
     }
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
-        if w === web, let h = w.url?.host, !h.hasSuffix("nodeseek.com") { setFull(false) }
+        guard w === web else { return }
+        let h = w.url?.host ?? ""
+        if !h.isEmpty, !h.hasSuffix("nodeseek.com") { setFull(false) }
+        // seek.li 点「NodeSeek 登录」后先请求后台再 window.open，已不算用户手势；iOS 默认会静默吞掉这个弹窗，
+        // 页面看起来没反应，但每点一次都可能已经消耗一次 Connect 授权。只在邮箱/图床页放开自动弹窗。
+        w.configuration.preferences.javaScriptCanOpenWindowsAutomatically = Self.opensAuth(h)
     }
     private var lastRegions = ""
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); sendRegions() }
@@ -121,6 +126,10 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     private static func trusted(_ h: String) -> Bool { ["nodeseek.com", "www.nodeseek.com", "nodeimage.com", "www.nodeimage.com"].contains(h) }
     /// 论坛邮箱：可以在应用内打开，但不能使用原生桥
     private static func isMail(_ h: String) -> Bool { h == "seek.li" || h.hasSuffix(".seek.li") }
+    /// 会用弹窗做 NodeSeek 授权的页面
+    static func opensAuth(_ h: String) -> Bool { h.hasSuffix("nodeimage.com") || isMail(h) }
+    /// 授权弹窗里允许打开的地址：论坛、图床、邮箱自身（授权回调）
+    static func authHost(_ h: String) -> Bool { trusted(h) || isMail(h) }
     private func reply(_ id: Int, _ ok: Bool, _ value: Any) {
         web.callAsyncJavaScript("window.__nsx && window.__nsx.reply(id, ok, v)", arguments: ["id": id, "ok": ok, "v": value], in: nil, in: .page, completionHandler: nil)
     }
@@ -139,7 +148,9 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     }
     /// 授权被拦截：在前台就问用户，在后台直接回首页打断重试
     private var askingConnect = false
-    private func askConnect(_ u: URL, popup: Bool = false) {
+    /// 弹窗里的授权被拦截：关掉弹窗，再按主窗口的规则询问
+    func popupBlocked(_ u: URL) { popup?.dismiss(animated: true) { [weak self] in self?.askConnect(u, popup: true) }; popup = nil }
+    fileprivate func askConnect(_ u: URL, popup: Bool = false) {
         guard UIApplication.shared.applicationState == .active else { web.load(URLRequest(url: home)); return }
         guard !askingConnect, presentedViewController == nil else { return }
         askingConnect = true
@@ -157,16 +168,18 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { crashes += 1; if crashes < 4 { w.reload() } }
 
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
-        if let u = a.request.url, let s = u.scheme, ["http", "https"].contains(s) {
+        if let u = a.request.url ?? URL(string: "about:blank"), let s = u.scheme, ["http", "https", "about"].contains(s) {
             // 授权弹窗：图床和论坛邮箱都靠弹窗把授权结果传回原页面，不能改成主窗口跳转
             let from = w.url?.host ?? ""
-            if from.hasSuffix("nodeimage.com") || Self.isMail(from), Self.trusted(u.host ?? "") {
+            if Self.opensAuth(from), Self.authHost(u.host ?? "") || u.absoluteString == "about:blank" {
                 if ConnectGuard.isConnect(u), !ConnectGuard.wouldAllow() { askConnect(u, popup: true); return nil }
-                let child = WKWebView(frame: .zero, configuration: c); child.uiDelegate = self; child.navigationDelegate = PopupNav.shared
+                // 弹窗可能先开 about:blank 或 seek.li 中转页，再跳 nodeseek.com/connect：都要留在弹窗里
+                let child = WKWebView(frame: .zero, configuration: c); child.uiDelegate = self; PopupNav.shared.owner = self; child.navigationDelegate = PopupNav.shared
                 let vc = UIViewController(); vc.view = child; vc.title = "NodeSeek 授权"
                 vc.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak vc] _ in vc?.dismiss(animated: true) })
                 popup = vc; present(UINavigationController(rootViewController: vc), animated: true); return child
             }
+            if s == "about" { return nil }
             if Self.trusted(u.host ?? "") || Self.isMail(u.host ?? "") { w.load(a.request) } else { UIApplication.shared.open(u) }
         }
         return nil
@@ -189,8 +202,12 @@ private final class Weak: NSObject, WKScriptMessageHandler {
 
 final class PopupNav: NSObject, WKNavigationDelegate {
     static let shared = PopupNav()
+    weak var owner: WebController?
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        if a.targetFrame?.isMainFrame ?? false, let u = a.request.url, ConnectGuard.isConnect(u), !ConnectGuard.isConnect(w.url), !ConnectGuard.allow() { return decisionHandler(.cancel) }
+        guard a.targetFrame?.isMainFrame ?? false, let u = a.request.url else { return decisionHandler(.allow) }
+        if ConnectGuard.isConnect(u), !ConnectGuard.isConnect(w.url), !ConnectGuard.allow() { decisionHandler(.cancel); owner?.popupBlocked(u); return }
+        // 授权弹窗只走论坛、图床、邮箱自身，其他地址交给系统浏览器
+        if ["http", "https"].contains(u.scheme ?? ""), !WebController.authHost(u.host ?? "") { UIApplication.shared.open(u); return decisionHandler(.cancel) }
         decisionHandler(.allow)
     }
 }

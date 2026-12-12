@@ -66,9 +66,9 @@ let history_ = store.get('history', []);
 function remember(map, key, id, v, cap = 1500) { map.delete(id); map.set(id, v); while (map.size > cap) map.delete(map.keys().next().value); store.set(key, [...map]); }
 
 /* ───────── 大容量两级 SWR 缓存（内存 + IndexedDB）+ 后台礼貌预热队列 ───────── */
-const FEED_TTL = 86400000, FEED_STALE = 35000, POST_TTL = 259200000, POST_STALE = 55000, SPACE_TTL = 86400000;
-const MAX_FEED_MEM = 48, MAX_POST_MEM = 320, MAX_POST_DB = 500, MAX_SPACE_MEM = 120;
-const feedMem = new Map(), postMem = new Map(), spaceMem = new Map(), msgMem = new Map();
+const FEED_TTL = 86400000, FEED_STALE = 35000, POST_TTL = 259200000, POST_STALE = 55000, SPACE_TTL = 86400000, SEARCH_TTL = 90000;
+const MAX_FEED_MEM = 48, MAX_POST_MEM = 320, MAX_POST_DB = 500, MAX_SPACE_MEM = 120, MAX_SEARCH_MEM = 36;
+const feedMem = new Map(), postMem = new Map(), spaceMem = new Map(), msgMem = new Map(), searchMem = new Map(), userSearchMem = new Map();
 let hoverTimer = null, warmPausedUntil = 0, warmBusy = false;
 const warmQueue = [], warmSeen = new Set();
 
@@ -198,7 +198,7 @@ function setSpaceCache(uid, detail) {
   idb.put('s:' + k, v);
 }
 function clearAllCache() {
-  feedMem.clear(); postMem.clear(); spaceMem.clear(); msgMem.clear(); feedViews.clear(); warmQueue.length = 0; warmSeen.clear();
+  feedMem.clear(); postMem.clear(); spaceMem.clear(); msgMem.clear(); searchMem.clear(); userSearchMem.clear(); feedViews.clear(); warmQueue.length = 0; warmSeen.clear();
   localStorage.removeItem('nsx:cache:feeds');
   localStorage.removeItem('nsx:cache:posts');
   idb.clear();
@@ -333,13 +333,17 @@ let me = null, cats = [
 let unread = { all: 0, atMe: 0, reply: 0, message: 0 }, unreadInit = false;
 async function raw(path, o = {}) {
   let r;
-  try { r = await fetch(path, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(25000), ...o }); }
-  catch { throw new Err(navigator.onLine === false ? '当前没有网络连接' : '连接失败，请检查网络后重试', { net: true }); }
+  const sig = o.signal ? (AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(25000), o.signal]) : o.signal) : AbortSignal.timeout(25000);
+  try { r = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...o, signal: sig }); }
+  catch (e) {
+    if (o.signal?.aborted) throw new Err('', { aborted: true });
+    throw new Err(navigator.onLine === false ? '当前没有网络连接' : '连接失败，请检查网络后重试', { net: true });
+  }
   if (r.headers.get('cf-mitigated') === 'challenge') throw new Err('需要先完成安全验证', { challenge: true });
   return r;
 }
-async function page(path) {
-  const r = await raw(path), d = new DOMParser().parseFromString(await r.text(), 'text/html');
+async function page(path, o) {
+  const r = await raw(path, o), d = new DOMParser().parseFromString(await r.text(), 'text/html');
   let cfg = null;
   try { const s = txt(d.querySelector('script#temp-script')); if (s) cfg = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0)))); } catch { }
   if (cfg && 'user' in cfg) setMe(cfg.user);
@@ -351,8 +355,8 @@ async function page(path) {
   }
   return { d, cfg, status: r.status };
 }
-async function api(path, body) {
-  const r = await raw(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', ...(path.startsWith('/api/content/') ? { 'csrf-token': [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('') } : {}) }, body: JSON.stringify(body) });
+async function api(path, body, o = {}) {
+  const r = await raw(path, { ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', ...(path.startsWith('/api/content/') ? { 'csrf-token': [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('') } : {}) }, body: JSON.stringify(body) }), ...o });
   let j; try { j = await r.json(); } catch { throw new Err('服务器没有返回数据（' + r.status + '）', { challenge: r.status === 403 }); }
   if (!r.ok || j.success === false) throw new Err(j.message === 'USER NOT FOUND' ? (me ? '没有找到这位用户' : '请先登录') : j.message || '请求失败（' + r.status + '）', { login: r.status === 401 });
   return j;
@@ -530,7 +534,7 @@ function infinite(box, load, empty = '这里还没有内容') {
   async function next() {
     if (busy || done || bad) return; busy = true; const g = gen, p = n; foot.replaceChildren(spin());
     try { const r = await load(p); if (g !== gen) return; if (p === 1) list.replaceChildren(); list.append(...r.items); n++; done = !r.more; foot.replaceChildren(done ? (list.childElementCount ? '没有更多了' : empty) : ''); }
-    catch (e) { if (g !== gen) return; bad = true; if (p === 1) list.replaceChildren(); foot.replaceChildren(errBox(e, () => { bad = false; busy = false; next(); })); }
+    catch (e) { if (g !== gen || e?.aborted) return; bad = true; if (p === 1) list.replaceChildren(); foot.replaceChildren(errBox(e, () => { bad = false; busy = false; next(); })); }
     finally { if (g === gen) { busy = false; if (!done && !bad) { io.unobserve(foot); io.observe(foot); } } }
   }
   io.observe(foot);
@@ -704,7 +708,14 @@ function openPath(href) {
   openOfficial(u.pathname + u.search + u.hash);
 }
 async function openMember(name) { if (!name) return; try { const j = await api('/api/account/find/' + encodeURIComponent(name)); const m = (j.memberList || []).find(x => x.member_name.toLowerCase() === name.toLowerCase()); if (m) push(SpaceView(m.member_id)); else toast('没有找到 @' + name); } catch (e) { oops(e); } }
-function openPost(o, fromList) { push(PostView(o), fromList); }
+function openPost(o, fromList) {
+  const top = stack.at(-1);
+  if (top && top.postId === o.id && top.revealFloor && (o.force || o.floor != null)) {
+    top.revealFloor(o.floor, !!o.force);
+    return;
+  }
+  push(PostView(o), fromList);
+}
 
 /* ───────── 帖子列表 ───────── */
 function parseFeed({ d, cfg }) {
@@ -976,13 +987,24 @@ function FeedView() {
   }
   const refresh = (bypassCache = true) => { usedCacheOnFirst = bypassCache; return inf.reset(); };
   const normalWrap = h('div'), searchWrap = h('div', { hidden: true });
-  add(normalWrap, [pins, inf.els]); add(inner, [normalWrap, searchWrap]); add(box, [inner]); pull(box, () => activeQ ? runSearch(activeQ) : refresh(true));
+  add(normalWrap, [pins, inf.els]); add(inner, [normalWrap, searchWrap]); add(box, [inner]); pull(box, () => activeQ ? runSearch(activeQ, true) : refresh(true));
   // 每 45 秒全自动无感刷新当前版块，窗口切回前台时也自动静默校验
   const timer = setInterval(() => { if (cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(true); }, 45000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(false); });
   const name = cats.find(c => c.key === cat)?.cn_text || '首页';
   const catName = cats.find(c => c.key === cat)?.cn_text || '';
-  let activeQ = '', sTimer = null;
+  let activeQ = '', searchCtl = null;
+  async function fetchSearchPage(q, sp, bypass, signal) {
+    const k = q.toLowerCase() + ':' + sp;
+    if (!bypass) {
+      const c = searchMem.get(k);
+      if (c && Date.now() - c.at < SEARCH_TTL) return c.data;
+    }
+    const r = parseFeed(await page('/search?q=' + encodeURIComponent(q) + '&page=' + sp, { signal }));
+    searchMem.delete(k); searchMem.set(k, { data: r, at: Date.now() });
+    while (searchMem.size > MAX_SEARCH_MEM) searchMem.delete(searchMem.keys().next().value);
+    return r;
+  }
   function localMatches(q) {
     const ql = q.toLowerCase(), out = [], got = new Set();
     for (const [fk, v] of feedMem.entries()) {
@@ -996,7 +1018,7 @@ function FeedView() {
     return out;
   }
   function clearSearch(collapse = true) {
-    clearTimeout(sTimer);
+    searchCtl?.abort(); searchCtl = null;
     feedState.q = '';
     if (collapse) feedState.searchOpen = false;
     activeQ = '';
@@ -1006,10 +1028,13 @@ function FeedView() {
     searchWrap.replaceChildren();
     normalWrap.hidden = false;
   }
-  function runSearch(q) {
+  function runSearch(q, bypassCache = false) {
     q = (q || '').trim();
     feedState.q = q;
     if (!q) return clearSearch(false);
+    searchCtl?.abort();
+    const ctl = new AbortController();
+    searchCtl = ctl;
     feedState.searchOpen = true;
     sBox.classList.add('open');
     if (sInp.value !== q) sInp.value = q;
@@ -1027,9 +1052,16 @@ function FeedView() {
       )
     );
     if (isUser) {
-      const uname = q.slice(1).trim();
+      const uname = q.slice(1).trim(), uk = uname.toLowerCase();
       const sInf = infinite(box, async () => {
-        const j = await api('/api/account/find/' + encodeURIComponent(uname));
+        let j;
+        const uc = !bypassCache && userSearchMem.get(uk);
+        if (uc && Date.now() - uc.at < SEARCH_TTL) j = uc.data;
+        else {
+          j = await api('/api/account/find/' + encodeURIComponent(uname), undefined, { signal: ctl.signal });
+          userSearchMem.delete(uk); userSearchMem.set(uk, { data: j, at: Date.now() });
+          while (userSearchMem.size > MAX_SEARCH_MEM) userSearchMem.delete(userSearchMem.keys().next().value);
+        }
         return { items: (j.memberList || []).map(m => h('button', { class: 'row', onclick: () => push(SpaceView(m.member_id), true) }, avatar(m.member_id), h('div', { class: 'grow' }, h('div', { class: 't' }, m.member_name), h('div', { class: 'm' }, 'Lv ' + level(num(m.coin)), m.bio)))), more: false };
       }, '没有找到相关用户');
       searchWrap.replaceChildren(infoBar, ...sInf.els);
@@ -1041,53 +1073,61 @@ function FeedView() {
       searchWrap.replaceChildren(infoBar, ...local.map(row), tip);
       return;
     }
-    const seenS = new Set();
+    // 本地缓存匹配结果 0ms 立即展示，服务端返回后只平滑追加去重结果
+    const seenS = new Set(local.map(p => p.id));
+    const localWrap = local.length ? h('div', {}, ...local.map(row)) : null;
     let sp = 1, moreSrv = true;
+    const collect = (r, batch) => {
+      for (const p of r.list) {
+        if (seenS.has(p.id) || hiddenBy(p)) continue;
+        if (catName && p.cat !== catName) continue;
+        seenS.add(p.id);
+        batch.push(p);
+      }
+    };
     const sInf = infinite(box, async n => {
       const batch = [];
-      if (n === 1) {
-        for (const p of local) { seenS.add(p.id); batch.push(p); }
-      }
-      let tries = 0;
-      const maxTries = catName ? 3 : 1;
-      while (moreSrv && tries < maxTries) {
-        const r = parseFeed(await page('/search?q=' + encodeURIComponent(q) + '&page=' + sp));
-        sp++; tries++; moreSrv = r.more;
-        for (const p of r.list) {
-          if (seenS.has(p.id) || hiddenBy(p)) continue;
-          if (catName && p.cat !== catName) continue;
-          seenS.add(p.id);
-          batch.push(p);
+      const bypass = bypassCache && n === 1;
+      const r1 = await fetchSearchPage(q, sp++, bypass, ctl.signal);
+      moreSrv = r1.more;
+      collect(r1, batch);
+      // 指定版块过滤且当前命中偏少时，并发补拉后 2 页以减少串行等待
+      if (catName && moreSrv && batch.length < 6) {
+        const extra = await Promise.all([
+          fetchSearchPage(q, sp++, bypass, ctl.signal).catch(e => { if (e?.aborted) throw e; return null; }),
+          fetchSearchPage(q, sp++, bypass, ctl.signal).catch(e => { if (e?.aborted) throw e; return null; })
+        ]);
+        for (const rx of extra) {
+          if (!rx) { moreSrv = false; break; }
+          moreSrv = rx.more;
+          collect(rx, batch);
+          if (!moreSrv) break;
         }
-        if (batch.length >= 6) break;
       }
       return { items: batch.map(row), more: moreSrv };
-    }, catName ? '「' + catName + '」版块下没有找到相关帖子' : '没有找到相关帖子');
-    searchWrap.replaceChildren(infoBar, ...sInf.els);
+    }, local.length ? '没有更多了' : (catName ? '「' + catName + '」版块下没有找到相关帖子' : '没有找到相关帖子'));
+    searchWrap.replaceChildren(...[infoBar, localWrap, ...sInf.els].filter(Boolean));
   }
   const sInp = h('input', {
-    class: 'sbox-in', type: 'search', placeholder: catName ? '搜「' + catName + '」或 @用户…' : '搜索帖子或 @用户…',
+    class: 'sbox-in', type: 'search', placeholder: catName ? '按回车搜「' + catName + '」或 @用户…' : '按回车搜索帖子或 @用户…',
     enterkeyhint: 'search', 'aria-label': '搜索', value: feedState.q,
     oninput: () => {
-      clearTimeout(sTimer);
-      const val = sInp.value.trim();
-      if (!val) { clearSearch(false); return; }
-      sTimer = setTimeout(() => { if (sInp.value.trim() !== activeQ) runSearch(sInp.value); }, 450);
+      if (!sInp.value.trim() && activeQ) clearSearch(false);
     },
     onkeydown: e => {
-      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); clearTimeout(sTimer); runSearch(sInp.value); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runSearch(sInp.value, false); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearSearch(true); sInp.blur(); }
     }
   });
   const sBtn = h('button', {
-    class: 'sbox-btn', title: '搜索（Ctrl+K）', 'aria-label': '搜索',
+    class: 'sbox-btn', title: '搜索（Ctrl+K，按回车执行）', 'aria-label': '搜索',
     onclick: () => {
       if (!sBox.classList.contains('open')) {
         feedState.searchOpen = true;
         sBox.classList.add('open');
         setTimeout(() => sInp.focus(), 60);
       } else if (sInp.value.trim()) {
-        clearTimeout(sTimer); runSearch(sInp.value);
+        runSearch(sInp.value, false);
       } else {
         sInp.focus();
       }
@@ -1101,20 +1141,20 @@ function FeedView() {
   function syncSearch() {
     sBox.classList.toggle('open', !!(feedState.searchOpen || feedState.q));
     if (sInp.value !== feedState.q) sInp.value = feedState.q;
-    if (feedState.q && feedState.q !== activeQ) runSearch(feedState.q);
+    if (feedState.q && feedState.q !== activeQ) runSearch(feedState.q, false);
     else if (!feedState.q && activeQ) clearSearch(!feedState.searchOpen);
   }
   function openSearch(q) {
     feedState.searchOpen = true;
     sBox.classList.add('open');
-    if (q != null && q !== '') runSearch(q);
+    if (q != null && q !== '') runSearch(q, false);
     setTimeout(() => { sInp.focus(); sInp.select(); }, 60);
   }
   const chips = h('div', { class: 'chips' }, [{ key: '', cn_text: '全部' }, ...cats].map(c => h('button', { class: 'chip' + (c.key === cat ? ' on' : ''), onclick: () => openFeed(c.key) }, c.cn_text)));
   const topBtn = h('button', { class: 'float-btn', title: '回到顶部', 'aria-label': '回到顶部', onclick: () => box.scrollTo({ top: 0, behavior: 'smooth' }) }, ico('arrowUp', 18));
   box.addEventListener('scroll', () => topBtn.classList.toggle('show', box.scrollTop > 360), { passive: true });
   const body = h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column;position:relative' }, chips, h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column;position:relative' }, box, h('div', { class: 'float-ctl' }, topBtn)), h('button', { class: 'fab', 'aria-label': '发帖', onclick: () => compose({}), style: 'bottom:18px' }, ico('plus', 26)));
-  return { box, refresh: () => activeQ ? runSearch(activeQ) : revalidate(true), revalidate, syncSearch, openSearch, head: head(name, [sBox, seg([['replyTime', '新评论'], ['postTime', '新帖子']], S.sort, v => { S.sort = v; saveS(); openFeed(cat, false); })], true), body };
+  return { box, refresh: () => activeQ ? runSearch(activeQ, true) : revalidate(true), revalidate, syncSearch, openSearch, head: head(name, [sBox, seg([['replyTime', '新评论'], ['postTime', '新帖子']], S.sort, v => { S.sort = v; saveS(); openFeed(cat, false); })], true), body };
 }
 function AwardView() {
   const box = h('div', { class: 'scroll' }), inner = h('div', { class: 'feed-inner' });
@@ -1155,7 +1195,7 @@ function parsePost({ d, cfg }) {
   const c = d.querySelector('.content-category a');
   return { title: pd.title || txt(d.querySelector('.post-title-link')), cat: pd.categoryWord || txt(c), catKey: pd.category, views: pd.views, pages: num(pd.postPageCount) || pager, replies: num(pd.commentsCount ?? pd.comments_count ?? pd.replies), op: pd.op?.uid ? num(pd.op.uid) : floors[0].floor === 0 ? floors[0].uid : 0, collected: !!num(pd.collected === true ? 1 : pd.collected), collectN: num(pd.collectionCount), locked: !!num(pd.locked === true ? 1 : pd.locked), rank: num(pd.rank), floors };
 }
-function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0 }) {
+function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0, force = false }) {
   const box = h('div', { class: 'scroll' }), wrap = h('div', { class: 'thread' }), hd = h('div', { class: 'thead' }, h('h2', {}, title || '')), hotBox = h('div'), above = h('div'), list = h('div'), foot = h('div', { class: 'foot' });
   if (floor) pg = Math.max(1, Math.ceil(floor / 10));
   let lo = pg, hi = pg, info = null, busy = false, bad = false, onlyOp = false, seen = new Set(), gen = 0;
@@ -1207,7 +1247,8 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
       if (isFromCache) {
         const cached = getPostCache(id, n);
         const maxFl = Math.max((r.pages - 1) * 10, ...r.floors.map(f => f.floor));
-        if (cached && (Date.now() - cached.at > POST_STALE || (expectedReplies && expectedReplies > maxFl))) {
+        const missingFloor = floor && n === Math.max(1, Math.ceil(floor / 10)) && !r.floors.some(f => f.floor === floor);
+        if (cached && (Date.now() - cached.at > POST_STALE || (expectedReplies && expectedReplies > maxFl) || missingFloor)) {
           page('/post-' + id + '-' + n).then(res => {
             if (g !== gen) return;
             const fresh = parsePost(res);
@@ -1216,6 +1257,7 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
             addFloors(fresh, where, true, false);
             drawHead();
             syncRead(fresh);
+            if (missingFloor) focusFloor(floor);
           }).catch(() => { });
         }
       }
@@ -1317,8 +1359,26 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
     }).catch(() => { });
   }, 60000);
   v.postId = id; v.reply = reply; v.refresh = () => start(1, null, true); pull(box, () => start(1, null, true));
-  const place = !floor && pg === 1 && places.get(id);
-  start(pg, floor).then(() => { if (place > 10 && !bad) toast('上次读到 #' + place, '继续阅读', () => gotoFloor(place)); });
+  v.revealFloor = async (fl, forceNet = true) => {
+    const tp = fl ? Math.max(1, Math.ceil(fl / 10)) : (info?.pages || 1);
+    if (info && tp >= lo && tp <= hi) {
+      if (forceNet || (fl && !wrap.querySelector('[data-floor="' + fl + '"]'))) {
+        try {
+          const fresh = parsePost(await page('/post-' + id + '-' + tp));
+          setPostCache(id, tp, fresh);
+          info = { ...fresh, op: fresh.op || info?.op };
+          addFloors(fresh, undefined, true, false);
+          drawHead();
+          markRead(id, Math.max(fl || 0, fresh.replies || 0, (fresh.pages - 1) * 10, ...fresh.floors.map(f => f.floor)));
+        } catch { }
+      }
+      if (fl) focusFloor(fl);
+      return;
+    }
+    await start(tp, fl, forceNet);
+  };
+  const place = !floor && !force && pg === 1 && places.get(id);
+  start(pg, floor, force).then(() => { if (place > 10 && !bad) toast('上次读到 #' + place, '继续阅读', () => gotoFloor(place)); });
   return v;
 }
 
@@ -1392,7 +1452,7 @@ function MsgsView() {
       if (k === 'message') {
         const peers = new Map(); for (const r of j.msgArray || []) { const out = r.sender_id === me.id, uid = out ? r.receiver_id : r.sender_id, p = peers.get(uid); if (!p || r.id > p.id) peers.set(uid, { id: r.id, uid, name: out ? r.receiver_name : r.sender_name, text: r.content, time: r.created_at, viewed: out || !!r.viewed }); }
         els = [...peers.values()].sort((a, b) => b.id - a.id).map(p => h('button', { class: 'row' + (p.viewed ? ' read' : ' msg-unread'), onclick: e => { e.currentTarget.classList.remove('msg-unread'); e.currentTarget.classList.add('read'); e.currentTarget.querySelector('.new')?.remove(); push(ChatView(p.uid, p.name), true); } }, avatar(p.uid), h('div', { class: 'grow' }, h('div', { class: 't' }, !p.viewed && h('span', { class: 'new', style: 'margin-right:6px' }, '新私信'), p.name), h('div', { class: 'hint', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, new DOMParser().parseFromString(p.text || '', 'text/html').body.textContent)), h('span', { class: 'hint' }, ago(p.time))));
-      } else els = (j.data || []).map(r => h('button', { class: 'row' + (r.viewed ? ' read' : ' msg-unread'), onclick: e => { e.currentTarget.classList.remove('msg-unread'); e.currentTarget.classList.add('read'); e.currentTarget.querySelector('.new')?.remove(); if (!r.viewed) { r.viewed = 1; api('/api/notification/' + k + '/markViewed', { [k === 'at-me' ? 'atMe' : 'replys']: [r.id] }).then(poll).catch(() => { }); } openPost({ id: r.post_id, floor: r.floor_id, title: r.title }, true); } }, avatar(r.commenter_id), h('div', { class: 'grow' }, h('div', { class: 't' }, !r.viewed && h('span', { class: 'new', style: 'margin-right:6px' }, '未读'), r.title), h('div', { class: 'm' }, h('b', {}, r.commenter_name), k === 'at-me' ? '提到了你' : '回复了你', '#' + r.floor_id, ago(r.created_at)))));
+      } else els = (j.data || []).map(r => h('button', { class: 'row' + (r.viewed ? ' read' : ' msg-unread'), onclick: e => { e.currentTarget.classList.remove('msg-unread'); e.currentTarget.classList.add('read'); e.currentTarget.querySelector('.new')?.remove(); if (!r.viewed) { r.viewed = 1; api('/api/notification/' + k + '/markViewed', { [k === 'at-me' ? 'atMe' : 'replys']: [r.id] }).then(poll).catch(() => { }); } openPost({ id: r.post_id, floor: r.floor_id, title: r.title, replies: r.floor_id, force: true }, true); } }, avatar(r.commenter_id), h('div', { class: 'grow' }, h('div', { class: 't' }, !r.viewed && h('span', { class: 'new', style: 'margin-right:6px' }, '未读'), r.title), h('div', { class: 'm' }, h('b', {}, r.commenter_name), k === 'at-me' ? '提到了你' : '回复了你', '#' + r.floor_id, ago(r.created_at)))));
       const st = box.scrollTop;
       box.replaceChildren(ptrHost, ...(els.length ? els : [h('div', { class: 'foot' }, '没有消息')]));
       if (silent) box.scrollTop = st;

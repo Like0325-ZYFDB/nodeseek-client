@@ -395,10 +395,17 @@ function setUnread(c) {
     if (da > 0) parts.push(da + ' 条 @提醒');
     if (dr > 0) parts.push(dr + ' 条新回复');
     const body = parts.length ? '收到 ' + parts.join('、') : '你有 ' + n.all + ' 条未读消息';
-    post({ type: 'notify', title: 'NodeSeek 新消息', body, openMsgs: true, inMsgs: cur === 'msgs' });
+    const targetKind = dm > 0 ? 'message' : da > 0 ? 'at-me' : 'reply-to-me';
+    // 收到新消息时立刻预拉对应分类列表，点击系统弹窗可 0ms 看到新消息
+    api('/api/notification/' + targetKind + '/list').then(j => {
+      msgMem.set(targetKind, { data: j, at: Date.now() });
+      idb.put('m:' + targetKind, { data: j, at: Date.now() });
+      if (cur === 'msgs') roots.msgs?.refresh?.();
+    }).catch(() => { });
+    post({ type: 'notify', title: 'NodeSeek 新消息', body, openMsgs: targetKind, inMsgs: cur === 'msgs' });
   }
   unreadInit = true;
-  unread = n; navRefresh(); post({ type: 'unread', count: n.all });
+  unread = n; navRefresh(); roots.msgs?.updateTabs?.(); post({ type: 'unread', count: n.all });
 }
 async function poll() {
   if (document.hidden && PLATFORM !== 'mac' && PLATFORM !== 'windows') return;
@@ -1314,15 +1321,24 @@ function compose(o) {
 function needView() { return h('div', { class: 'blank', style: 'padding:30px' }, ico('user', 44), '登录后查看', btn('登录 NodeSeek', login)); }
 function MsgsView() {
   if (!me) return { head: head('消息', null, true), body: needView(), onshow() { if (me) go('msgs', true); } };
-  let kind = unread.message && !unread.atMe && !unread.reply ? 'message' : unread.atMe && !unread.reply ? 'at-me' : 'reply-to-me'; const box = h('div', { class: 'scroll' });
+  const pickKind = () => unread.message && !unread.atMe && !unread.reply ? 'message' : unread.atMe && !unread.reply ? 'at-me' : unread.reply ? 'reply-to-me' : unread.message ? 'message' : unread.atMe ? 'at-me' : 'reply-to-me';
+  let kind = pickKind();
+  const box = h('div', { class: 'scroll' }), segBar = h('div', { class: 'seg' });
+  function drawSeg() {
+    const opts = [['reply-to-me', '回复我的', unread.reply], ['at-me', '@我的', unread.atMe], ['message', '私信', unread.message]];
+    segBar.replaceChildren(...opts.map(([k, t, cnt]) => h('button', {
+      class: k === kind ? 'on' : '', 'aria-pressed': String(k === kind),
+      onclick: () => { kind = k; drawSeg(); box.scrollTop = 0; load(false); }
+    }, t, cnt > 0 && h('span', { class: 'seg-bdg' }, cnt > 99 ? '99+' : cnt))));
+  }
   async function load(silent = false) {
     const k = kind;
     const render = j => {
       let els;
       if (k === 'message') {
         const peers = new Map(); for (const r of j.msgArray || []) { const out = r.sender_id === me.id, uid = out ? r.receiver_id : r.sender_id, p = peers.get(uid); if (!p || r.id > p.id) peers.set(uid, { id: r.id, uid, name: out ? r.receiver_name : r.sender_name, text: r.content, time: r.created_at, viewed: out || !!r.viewed }); }
-        els = [...peers.values()].sort((a, b) => b.id - a.id).map(p => h('button', { class: 'row', onclick: e => { e.currentTarget.querySelector('.new')?.remove(); push(ChatView(p.uid, p.name), true); } }, avatar(p.uid), h('div', { class: 'grow' }, h('div', { class: 't' }, p.name, !p.viewed && h('span', { class: 'new', style: 'margin-left:8px' }, '新')), h('div', { class: 'hint', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, new DOMParser().parseFromString(p.text || '', 'text/html').body.textContent)), h('span', { class: 'hint' }, ago(p.time))));
-      } else els = (j.data || []).map(r => h('button', { class: 'row' + (r.viewed ? ' read' : ''), onclick: e => { e.currentTarget.classList.add('read'); if (!r.viewed) { r.viewed = 1; api('/api/notification/' + k + '/markViewed', { [k === 'at-me' ? 'atMe' : 'replys']: [r.id] }).then(poll).catch(() => { }); } openPost({ id: r.post_id, floor: r.floor_id, title: r.title }, true); } }, avatar(r.commenter_id), h('div', { class: 'grow' }, h('div', { class: 't' }, r.title), h('div', { class: 'm' }, h('b', {}, r.commenter_name), k === 'at-me' ? '提到了你' : '回复了你', '#' + r.floor_id, ago(r.created_at)))));
+        els = [...peers.values()].sort((a, b) => b.id - a.id).map(p => h('button', { class: 'row' + (p.viewed ? ' read' : ' msg-unread'), onclick: e => { e.currentTarget.classList.remove('msg-unread'); e.currentTarget.classList.add('read'); e.currentTarget.querySelector('.new')?.remove(); push(ChatView(p.uid, p.name), true); } }, avatar(p.uid), h('div', { class: 'grow' }, h('div', { class: 't' }, !p.viewed && h('span', { class: 'new', style: 'margin-right:6px' }, '新私信'), p.name), h('div', { class: 'hint', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, new DOMParser().parseFromString(p.text || '', 'text/html').body.textContent)), h('span', { class: 'hint' }, ago(p.time))));
+      } else els = (j.data || []).map(r => h('button', { class: 'row' + (r.viewed ? ' read' : ' msg-unread'), onclick: e => { e.currentTarget.classList.remove('msg-unread'); e.currentTarget.classList.add('read'); e.currentTarget.querySelector('.new')?.remove(); if (!r.viewed) { r.viewed = 1; api('/api/notification/' + k + '/markViewed', { [k === 'at-me' ? 'atMe' : 'replys']: [r.id] }).then(poll).catch(() => { }); } openPost({ id: r.post_id, floor: r.floor_id, title: r.title }, true); } }, avatar(r.commenter_id), h('div', { class: 'grow' }, h('div', { class: 't' }, !r.viewed && h('span', { class: 'new', style: 'margin-right:6px' }, '未读'), r.title), h('div', { class: 'm' }, h('b', {}, r.commenter_name), k === 'at-me' ? '提到了你' : '回复了你', '#' + r.floor_id, ago(r.created_at)))));
       const st = box.scrollTop;
       box.replaceChildren(ptrHost, ...(els.length ? els : [h('div', { class: 'foot' }, '没有消息')]));
       if (silent) box.scrollTop = st;
@@ -1336,10 +1352,21 @@ function MsgsView() {
       render(j);
     } catch (e) { if (k === kind && !cached && !silent) box.replaceChildren(errBox(e, () => load(false))); }
   }
+  function openKind(target) {
+    if (target && ['reply-to-me', 'at-me', 'message'].includes(target)) kind = target;
+    else {
+      const curHas = (kind === 'reply-to-me' && unread.reply) || (kind === 'at-me' && unread.atMe) || (kind === 'message' && unread.message);
+      if (!curHas && unread.all > 0) kind = pickKind();
+    }
+    drawSeg();
+    box.scrollTop = 0;
+    load(false);
+  }
+  drawSeg();
   const ptrHost = h('div'); pull(box, () => load(false)); load(false);
   const mTimer = setInterval(() => { if (cur === 'msgs' && roots.msgs?.body?.contains(box)) load(true); }, 60000);
   const all = async () => { try { await Promise.all(['at-me', 'reply-to-me', 'message'].map(k => api('/api/notification/' + k + '/markViewed?all=true', {}))); setUnread({}); toast('已全部标为已读'); load(true); } catch (e) { oops(e); } };
-  return { refresh: () => load(true), head: head('消息', [btn('全部已读', all, 'g')], true), body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' }, h('div', { style: 'padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)' }, seg([['reply-to-me', '回复我的' + (unread.reply ? ' ' + unread.reply : '')], ['at-me', '@我的' + (unread.atMe ? ' ' + unread.atMe : '')], ['message', '私信' + (unread.message ? ' ' + unread.message : '')]], kind, k => { kind = k; load(false); })), box) };
+  return { refresh: () => load(true), openKind, updateTabs: drawSeg, onshow: () => openKind(''), head: head('消息', [btn('全部已读', all, 'g')], true), body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' }, h('div', { style: 'padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)' }, segBar), box) };
 }
 function ChatView(uid, name) {
   const box = h('div', { class: 'scroll' }), list = h('div', { class: 'chat' }), ta = h('textarea', { placeholder: '发私信给 ' + name, rows: 1 }); box.append(list);
@@ -1463,6 +1490,6 @@ function fitRegions() {
 }
 window.__nsx.regions = r => { regions = r; requestAnimationFrame(fitRegions); };
 window.__nsx.open = id => openHit(num(id));
-window.__nsx.compose = () => compose({}); window.__nsx.search = () => triggerSearch(); window.__nsx.settings = () => push(SettingsView()); window.__nsx.msgs = () => go('msgs'); window.__nsx.refresh = () => (roots[cur]?.refresh || (() => { }))();
+window.__nsx.compose = () => compose({}); window.__nsx.search = () => triggerSearch(); window.__nsx.settings = () => push(SettingsView()); window.__nsx.msgs = k => { go('msgs'); roots.msgs?.openKind?.(k || ''); }; window.__nsx.refresh = () => (roots[cur]?.refresh || (() => { }))();
 if (document.documentElement) boot(); else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); boot(); } }).observe(document, { childList: true });
 })();

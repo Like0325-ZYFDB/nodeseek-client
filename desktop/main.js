@@ -135,7 +135,7 @@ ipcMain.on('nsx', (e, m) => {
         drop();
         showWin();
         if (Number.isSafeInteger(m.post)) win.webContents.send('nsx-cmd', 'open', m.post);
-        else if (m.openMsgs) win.webContents.send('nsx-cmd', 'msgs');
+        else if (m.openMsgs) win.webContents.send('nsx-cmd', 'msgs', typeof m.openMsgs === 'string' ? m.openMsgs : '');
       });
       n.show();
     }

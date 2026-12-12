@@ -34,7 +34,7 @@ Mac、Windows、iPhone（含 iPhone Duo）、安卓四端统一风格的 NodeSee
 python3 scripts/iphone-sign.py
 ```
 
-`--enable` 开启自动续签（每 4 小时检查，不足 3 天时续签），`--status` 查看剩余时间，`--disable` 关闭。
+`--enable` 开启自动更新和自动续签：每 4 小时检查一次，GitHub 发布了新版本就自动下载源码、编译并装到手机上，签名剩余不足 3 天时自动续签。手机不在身边时会等下次再试，只有签名快过期时才弹通知提醒。`--status` 查看剩余时间和已安装版本，`--disable` 关闭。Mac 需要开机且没有睡眠，手机和 Mac 连在同一 Wi-Fi 或用数据线连接。
 
 ## 隐私与安全
 

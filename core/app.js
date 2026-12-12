@@ -339,7 +339,8 @@ class Err extends Error { constructor(m, o) { super(m); Object.assign(this, o); 
 let me = null, cats = [
   ['daily', '日常'], ['tech', '技术'], ['info', '情报'], ['review', '测评'], ['trade', '交易'], ['carpool', '拼车'], ['promotion', '推广'], ['life', '生活'], ['dev', 'Dev'], ['photo-share', '贴图'], ['expose', '曝光'], ['sandbox', '沙盒']
 ].map(([key, cn_text]) => ({ key, cn_text }));
-let unread = { all: 0, atMe: 0, reply: 0, message: 0 }, unreadInit = false;
+let unread = { all: 0, atMe: 0, reply: 0, message: 0 }, unreadInit = false, cfPausedUntil = 0, lastPollAt = 0;
+function tripCfPause() { cfPausedUntil = Date.now() + 300000; warmPausedUntil = Math.max(warmPausedUntil, cfPausedUntil); warmQueue.length = 0; }
 async function raw(path, o = {}) {
   let r;
   const sig = o.signal ? (AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(25000), o.signal]) : o.signal) : AbortSignal.timeout(25000);
@@ -348,7 +349,8 @@ async function raw(path, o = {}) {
     if (o.signal?.aborted) throw new Err('', { aborted: true });
     throw new Err(navigator.onLine === false ? '当前没有网络连接' : '连接失败，请检查网络后重试', { net: true });
   }
-  if (r.headers.get('cf-mitigated') === 'challenge') throw new Err('需要先完成安全验证', { challenge: true });
+  if (r.headers.get('cf-mitigated') === 'challenge') { tripCfPause(); throw new Err('需要先完成安全验证', { challenge: true }); }
+  if (r.ok && cfPausedUntil) cfPausedUntil = 0;
   return r;
 }
 async function page(path, o) {
@@ -358,15 +360,15 @@ async function page(path, o) {
   if (cfg && 'user' in cfg) setMe(cfg.user);
   if (cfg?.allCategory?.length) cats = cfg.allCategory.filter(c => !c.adminOnly);
   if (!d.querySelector('#nsk-body')) {
-    if (r.status === 403 || r.status === 503) throw new Err('需要先完成安全验证', { challenge: true });
-    if (r.status === 429) throw new Err('访问太频繁，请稍等一会儿再试');
+    if (r.status === 403 || r.status === 503) { tripCfPause(); throw new Err('需要先完成安全验证', { challenge: true }); }
+    if (r.status === 429) { tripCfPause(); throw new Err('访问太频繁，请稍等一会儿再试'); }
     throw new Err(r.ok ? '页面内容无法识别' : '页面打开失败（' + r.status + '）');
   }
   return { d, cfg, status: r.status };
 }
 async function api(path, body, o = {}) {
   const r = await raw(path, { ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', ...(path.startsWith('/api/content/') ? { 'csrf-token': [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('') } : {}) }, body: JSON.stringify(body) }), ...o });
-  let j; try { j = await r.json(); } catch { throw new Err('服务器没有返回数据（' + r.status + '）', { challenge: r.status === 403 }); }
+  let j; try { j = await r.json(); } catch { if (r.status === 403) tripCfPause(); throw new Err('服务器没有返回数据（' + r.status + '）', { challenge: r.status === 403 }); }
   if (!r.ok || j.success === false) throw new Err(j.message === 'USER NOT FOUND' ? (me ? '没有找到这位用户' : '请先登录') : j.message || '请求失败（' + r.status + '）', { login: r.status === 401 });
   return j;
 }
@@ -473,16 +475,30 @@ function setUnread(c) {
   unreadInit = true;
   unread = n; navRefresh(); roots.msgs?.updateTabs?.(); post({ type: 'unread', count: n.all });
 }
-async function poll() {
-  if (document.hidden && PLATFORM !== 'mac' && PLATFORM !== 'windows') return;
+async function poll(force = false) {
+  if (!force && Date.now() < cfPausedUntil) return;
+  if (document.hidden) {
+    if (PLATFORM !== 'mac' && PLATFORM !== 'windows') return;
+    if (!force && Date.now() - lastPollAt < 180000) return;
+  }
+  lastPollAt = Date.now();
   try {
     const j = await api('/api/notification/unread-count');
     const uc = j.unreadCount || j.unViewedCount || (j && (j.all != null || j.reply != null || j.atMe != null || j.message != null) ? j : null);
     if (uc) setUnread(uc);
   } catch { }
 }
-setInterval(poll, 45000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); if (me && (cur === 'me' || Date.now() - meSyncAt > 60000)) syncMe({ withProgress: cur === 'me' }); } });
+setInterval(() => poll(false), 45000);
+let visTimer = null;
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(visTimer);
+  if (document.hidden) return;
+  if (Date.now() >= cfPausedUntil && Date.now() - lastPollAt > 20000) poll(false);
+  visTimer = setTimeout(() => {
+    if (document.hidden || Date.now() < cfPausedUntil) return;
+    if (me && (cur === 'me' || Date.now() - meSyncAt > 120000)) syncMe({ withProgress: cur === 'me' });
+  }, 1200);
+});
 /* 图床 */
 let imgOn = false;
 async function refreshImg() { try { imgOn = !!(await native('img.status')).connected; } catch { imgOn = false; } }
@@ -751,6 +767,7 @@ let hits = store.get('hits', []);
 const hitNew = () => hits.filter(x => !x.seen).length;
 async function watchPosts() {
   const rules = lines(S.watch).map(x => x.toLowerCase().split(/\s+/)); if (!rules.length) return;
+  if (Date.now() < cfPausedUntil) return;
   if (document.hidden && PLATFORM !== 'mac' && PLATFORM !== 'windows') return;
   let list; try { list = parseFeed(await page('/?sortBy=postTime')).list; } catch { return; }
   const top = Math.max(0, ...list.map(p => p.id)), last = store.get('watchMax', 0); if (top > last) store.set('watchMax', top); if (!last) return;
@@ -992,9 +1009,16 @@ function FeedView() {
   const refresh = (bypassCache = true) => { usedCacheOnFirst = bypassCache; return inf.reset(); };
   const normalWrap = h('div'), searchWrap = h('div', { hidden: true });
   add(normalWrap, [pins, inf.els]); add(inner, [normalWrap, searchWrap]); add(box, [inner]); pull(box, () => activeQ ? runSearch(activeQ, true) : refresh(true));
-  // 每 3 分钟自动静默刷新当前版块（后台隐藏时不发请求），窗口切回前台时按需校验
-  const timer = setInterval(() => { if (!document.hidden && cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(true); }, 180000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(false); });
+  // 每 3 分钟自动静默刷新当前版块（后台隐藏或遇盾熔断时不发请求），切回前台错峰校验
+  const timer = setInterval(() => { if (!document.hidden && Date.now() >= cfPausedUntil && cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(true); }, 180000);
+  let fvVis = null;
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(fvVis);
+    if (document.hidden) return;
+    fvVis = setTimeout(() => {
+      if (!document.hidden && Date.now() >= cfPausedUntil && cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(false);
+    }, 2000);
+  });
   const name = cats.find(c => c.key === cat)?.cn_text || '首页';
   const catName = cats.find(c => c.key === cat)?.cn_text || '';
   let activeQ = '', searchCtl = null;
@@ -1486,10 +1510,10 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
   const botBtn = h('button', { class: 'float-btn', title: '直达底部 / 最新回复', 'aria-label': '直达底部', onclick: async () => { if (!info) return; await ensureUpTo(info.pages, true); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); } }, ico('arrowDown', 18));
   const v = makeView({ title: title || '帖子', path: '/post-' + id + '-' + initPage, head: head(hTitle, [opBtn, ib('more', '更多', () => menu('更多', [['link', '复制链接', () => copy(url)], ['hash', '直达最新回复', async () => { if (!info) return; await ensureUpTo(info.pages, true); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); }], ['globe', '在官网打开（投票、管理等）', () => openOfficial('/post-' + id + '-' + curPage)], ['ext', '用系统浏览器打开', () => post({ type: 'open', url }) ]]))]),
     body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column;position:relative' }, box, h('div', { class: 'float-ctl' }, topBtn, jumpBtn, botBtn), h('div', { class: 'bar' }, say, favBtn, pgBtn)) });
-  // 帖子详情每 3 分钟自动静默拉取最新回复（窗口隐藏时不发请求）
+  // 帖子详情每 3 分钟自动静默拉取最新回复（窗口隐藏或遇盾熔断时不发请求）
   const postTimer = setInterval(() => {
     if (!v.node.isConnected) return clearInterval(postTimer);
-    if (document.hidden || !info || busy || ensuring || hi < info.pages) return;
+    if (document.hidden || Date.now() < cfPausedUntil || !info || busy || ensuring || hi < info.pages) return;
     page('/post-' + id + '-' + info.pages).then(res => {
       if (!v.node.isConnected) return;
       const fresh = parsePost(res);
@@ -1614,7 +1638,7 @@ function MsgsView() {
   }
   drawSeg();
   const ptrHost = h('div'); pull(box, () => load(false)); load(false);
-  const mTimer = setInterval(() => { if (!document.hidden && cur === 'msgs' && roots.msgs?.body?.contains(box)) load(true); }, 120000);
+  const mTimer = setInterval(() => { if (!document.hidden && Date.now() >= cfPausedUntil && cur === 'msgs' && roots.msgs?.body?.contains(box)) load(true); }, 120000);
   const all = async () => { try { await Promise.all(['at-me', 'reply-to-me', 'message'].map(k => api('/api/notification/' + k + '/markViewed?all=true', {}))); setUnread({}); toast('已全部标为已读'); load(true); } catch (e) { oops(e); } };
   return { refresh: () => load(true), openKind, updateTabs: drawSeg, onshow: () => openKind(''), head: head('消息', [btn('全部已读', all, 'g')], true), body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' }, h('div', { style: 'padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)' }, segBar), box) };
 }

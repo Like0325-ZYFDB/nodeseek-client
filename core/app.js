@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window || window.__nsx || !/^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(location.hostname)) return;
-window.__nsx = { v: '1.2.3' };
+window.__nsx = { v: '1.2.4' };
 let ZOOM = 1; window.__nsx.zoom = z => { ZOOM = +z || 1; };
 const ON_IMG = /nodeimage\.com$/.test(location.hostname);
 const calls = new Map(); let callId = 0;
@@ -58,6 +58,8 @@ const store = {
 };
 const S = Object.assign({ theme: 'auto', fs: 16, sort: 'replyTime', words: '', users: '', notify: true, pins: false, hl: '', watch: '', quick: '', hideLock: false, compress: true, notes: {} }, store.get('settings', {}));
 const saveS = () => store.set('settings', S);
+/* 首页：官网的 / 就是「新评论」排序，而且有约 20 秒缓存，比带参数的地址快 1 秒左右 */
+const homePath = () => S.sort === 'replyTime' ? '/' : '/?sortBy=' + S.sort;
 const reads = new Map(store.get('reads', []));          // 帖子 → 看过时的回复数
 const places = new Map(store.get('places', []));        // 帖子 → 读到的楼层
 const replied = new Map(store.get('replied', []));     // 回过的帖子
@@ -83,7 +85,7 @@ function mailPage() {
     b.addEventListener('pointerdown', e => { y = e.clientY - b.getBoundingClientRect().top; moved = false; b.setPointerCapture(e.pointerId); });
     b.addEventListener('pointermove', e => { if (y == null) return; const t = e.clientY - y; if (!moved && Math.abs(t - b.getBoundingClientRect().top) < 5) return; moved = true; b.style.top = Math.max(8, Math.min(innerHeight - 50, t)) + 'px'; });
     b.addEventListener('pointerup', () => { y = null; }); b.addEventListener('pointercancel', () => { y = null; });
-    b.addEventListener('click', () => { if (!moved) location.assign('https://www.nodeseek.com/'); });
+    b.addEventListener('click', () => { if (!moved) location.assign('https://www.nodeseek.com' + homePath()); });
     r.append(b); document.documentElement.append(holder);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
@@ -110,6 +112,7 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 function theme() {
   const d = S.theme === 'dark' || (S.theme === 'auto' && dark.matches);
   host.toggleAttribute('dark', d); host.style.setProperty('--fs', S.fs + 'px'); post({ type: 'theme', dark: d });
+  document.documentElement?.style.setProperty('background', d ? '#101411' : '#f3f5f2', 'important');
 }
 dark.addEventListener('change', theme);
 function viewportMeta() {
@@ -123,7 +126,7 @@ function attach() { document.documentElement.append(host); theme(); requestAnima
 function officialMode() {
   post({ type: 'full', v: false });
   useCSS(root, ':host{all:initial;position:fixed;left:14px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:2147483000}button{font:600 14px -apple-system,"PingFang SC","Microsoft YaHei UI",sans-serif;background:#1d8f50;color:#fff;border:0;border-radius:22px;height:44px;padding:0 18px;box-shadow:0 6px 24px #0004;cursor:pointer}');
-  root.append(h('button', { onclick: () => location.assign('/') }, '← 返回 App'));
+  root.append(h('button', { onclick: () => location.assign(homePath()) }, '← 返回 App'));
   if (location.pathname !== '/connect') attach(); else post({ type: 'ready' });
 }
 if (official) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', officialMode); else officialMode(); return; }
@@ -144,17 +147,35 @@ async function raw(path, o = {}) {
   return r;
 }
 async function page(path) {
-  const r = await raw(path), d = new DOMParser().parseFromString(await r.text(), 'text/html');
+  const r = await raw(path);
+  return readPage(new DOMParser().parseFromString(await r.text(), 'text/html'), r.status, r.ok);
+}
+/* 启动时打开的就是首页列表：直接用这份文档，不再重复下载 */
+const bootPath = location.pathname + location.search;
+let bootDocUsed = false, bootCfg = '';
+// 官网脚本读完页面配置（登录状态、置顶等）就会把 script#temp-script 删掉，要在它插入时先抓下来
+{ const grab = () => { const e = document.querySelector('script#temp-script'); if (e?.textContent) bootCfg = e.textContent; return !!bootCfg; };
+  const mo = new MutationObserver(() => { if (grab()) mo.disconnect(); }); if (!grab()) { mo.observe(document, { childList: true, subtree: true }); document.addEventListener('DOMContentLoaded', () => { grab(); mo.disconnect(); }, { once: true }); } }
+async function bootPage(path) {
+  const norm = p => p === '/' ? '/?sortBy=replyTime' : p;
+  if (bootDocUsed || norm(path) !== norm(bootPath)) return null; bootDocUsed = true;
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
+  if (!document.querySelector('#nsk-body')) return null;
+  if (!bootCfg) return null; // 拿不到配置就不知道登录状态，老实重新请求
+  try { return readPage(document, 200, true, bootCfg); } catch { return null; }
+}
+const parseCfg = s => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))));
+function applyCfg(cfg) { if (cfg && 'user' in cfg) setMe(cfg.user); if (cfg?.allCategory?.length) cats = cfg.allCategory.filter(c => !c.adminOnly); }
+function readPage(d, status, ok, cfgText) {
   let cfg = null;
-  try { const s = txt(d.querySelector('script#temp-script')); if (s) cfg = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0)))); } catch { }
-  if (cfg && 'user' in cfg) setMe(cfg.user);
-  if (cfg?.allCategory?.length) cats = cfg.allCategory.filter(c => !c.adminOnly);
+  try { const s = cfgText || txt(d.querySelector('script#temp-script')); if (s) cfg = parseCfg(s); } catch { }
+  applyCfg(cfg);
   if (!d.querySelector('#nsk-body')) {
-    if (r.status === 403 || r.status === 503) throw new Err('需要先完成安全验证', { challenge: true });
-    if (r.status === 429) throw new Err('访问太频繁，请稍等一会儿再试');
-    throw new Err(r.ok ? '页面内容无法识别' : '页面打开失败（' + r.status + '）');
+    if (status === 403 || status === 503) throw new Err('需要先完成安全验证', { challenge: true });
+    if (status === 429) throw new Err('访问太频繁，请稍等一会儿再试');
+    throw new Err(ok ? '页面内容无法识别' : '页面打开失败（' + status + '）');
   }
-  return { d, cfg, status: r.status };
+  return { d, cfg, status };
 }
 async function api(path, body) {
   const r = await raw(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', ...(path.startsWith('/api/content/') ? { 'csrf-token': [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('') } : {}) }, body: JSON.stringify(body) });
@@ -166,13 +187,15 @@ function setMe(u) {
   const was = me?.id, n = u && num(u.member_id) ? { id: num(u.member_id), name: u.member_name, coin: num(u.coin), stardust: num(u.stardust), rank: num(u.rank), posts: num(u.nPost), comments: num(u.nComment), favs: num(u.collectionCount) } : null;
   me = n; if (u?.unViewedCount) setUnread(u.unViewedCount);
   if (n && was !== n.id) { refreshImg(); }
-  if (was !== n?.id) { navRefresh(); if (roots.me) { roots.me = null; if (cur === 'me') go('me'); } }
+  if (was !== n?.id) { navRefresh(); for (const k of ['me', 'msgs']) if (roots[k]) { roots[k] = null; if (cur === k) go(k); } }
 }
 function setUnread(c) {
   const n = { all: num(c.all), atMe: num(c.atMe), reply: num(c.reply), message: num(c.message) };
   if (n.all > unread.all && S.notify) post({ type: 'notify', title: 'NodeSeek', body: n.message > unread.message ? '收到新的私信' : '你有 ' + n.all + ' 条未读消息' });
-  unread = n; navRefresh(); post({ type: 'unread', count: n.all });
+  unread = n; navRefresh(); postUnread();
 }
+/* iOS 的 App 在后台不运行脚本，提醒只能是图标上的未读数，由「新消息提醒」开关控制 */
+const postUnread = () => post({ type: 'unread', count: PLATFORM === 'ios' && !S.notify ? 0 : unread.all });
 async function poll() { if (me && (!document.hidden || PLATFORM === 'mac' || PLATFORM === 'windows')) try { const j = await api('/api/notification/unread-count'); if (j.unreadCount) setUnread(j.unreadCount); } catch { } }
 setInterval(poll, 90000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
@@ -206,7 +229,7 @@ async function imgHistory(pick) {
   const g = h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px' }, spin()), ov = sheet('我的图床', g);
   try { const r = await native('img.list'); const j = JSON.parse(r.body); if (r.status >= 300) throw new Error(j.error || j.message || '读取失败'); const a = j.images || []; let n = 0; const more = btn('加载更多', () => draw(), 'g'); const draw = () => { more.remove(); g.append(...a.slice(n, n += 60).map(x => { const u = safeUrl(x.links?.direct || x.url || '', true); return u ? h('button', { onclick: () => { ov.close(); pick ? pick(u.href) : copy('![image](' + u.href + ')'); } }, h('img', { src: u.href, loading: 'lazy', alt: x.filename || '', style: 'width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px' })) : ''; })); if (n < a.length) g.append(more); }; g.replaceChildren(); if (a.length) draw(); else g.append(h('p', { class: 'hint' }, '还没有上传过图片')); } catch (e) { g.replaceChildren(h('p', { class: 'hint' }, e.message)); }
 }
-const login = () => { store.set('return', location.pathname); location.assign('/signIn.html'); };
+const login = () => { store.set('return', { p: location.pathname, at: Date.now() }); location.assign('/signIn.html'); };
 function need() { if (me) return true; sheet('登录后继续', h('div', {}, h('p', { class: 'hint' }, '登录会打开 NodeSeek 官方登录页，账号密码只提交给官网。'), btn('前往登录', login, 'big'))); return false; }
 
 /* ───────── 组件 ───────── */
@@ -239,7 +262,7 @@ function infinite(box, load, empty = '这里还没有内容') {
     catch (e) { if (g !== gen) return; bad = true; if (p === 1) list.replaceChildren(); foot.replaceChildren(errBox(e, () => { bad = false; busy = false; next(); })); }
     finally { if (g === gen) { busy = false; if (!done && !bad) { io.unobserve(foot); io.observe(foot); } } }
   }
-  io.observe(foot);
+  io.observe(foot); queueMicrotask(next);
   return { els: [list, foot], list, reset() { gen++; n = 1; busy = done = bad = false; return next(); } };
 }
 function pull(box, fn) {
@@ -441,12 +464,14 @@ function feedPath(n) { const b = feedState.cat ? '/categories/' + feedState.cat 
 function FeedView() {
   const box = h('div', { class: 'scroll' }), cat = feedState.cat; let seen = new Set(), firstSig = '';
   const inf = infinite(box, async n => {
-    const r = parseFeed(await page(feedPath(n))); if (n === 1) { seen = new Set(r.tops.map(t => t.id)); firstSig = r.list.filter(p => !p.pinned).map(p => p.id + ':' + p.replies).join(); pill.hidden = true; drawPins(cat ? [] : r.tops); navRefresh(); }
+    const bd = n === 1 && await bootPage(feedPath(1)), r = parseFeed(bd || await page(feedPath(n))); if (bd) setTimeout(revalidate, 1200); if (n === 1) { seen = new Set(r.tops.map(t => t.id)); firstSig = r.list.filter(p => !p.pinned).map(p => p.id + ':' + p.replies).join(); pill.hidden = true; drawPins(cat ? [] : r.tops); navRefresh(); }
     const items = r.list.filter(p => !seen.has(p.id) && seen.add(p.id) && !hiddenBy(p)); return { items: items.map(row), more: r.more };
   });
   const pins = h('div'), pill = h('button', { class: 'pill', hidden: true, onclick: () => { box.scrollTop = 0; refresh(); } }, '有新动态，点击刷新');
   function drawPins(t) { if (!t.length) return pins.replaceChildren(); const l = h('div', { hidden: !S.pins }, t.map(row)); pins.replaceChildren(h('button', { class: 'pin', onclick: () => { l.hidden = S.pins; S.pins = !S.pins; saveS(); } }, ico('pin', 16), '置顶与公告', h('span', { style: 'margin-left:auto' }, t.length)), l); }
   const refresh = () => inf.reset();
+  // 启动时的列表来自官网首页（有缓存，可能旧几分钟）：没往下翻就静默换成最新的，翻过了就提示有新动态
+  const revalidate = () => { if (roots.feed?.box !== box) return; if (box.scrollTop < 40) refresh(); else check(); };
   add(box, [pins, inf.els]); pull(box, refresh);
   const check = async () => { if (document.hidden || cur !== 'feed' || roots.feed?.box !== box) return; try { const r = parseFeed(await page(feedPath(1))); const s = r.list.filter(p => !p.pinned).map(p => p.id + ':' + p.replies).join(); if (firstSig && s !== firstSig) pill.hidden = false; } catch { } };
   const timer = setInterval(() => { if (roots.feed && roots.feed.box !== box) return clearInterval(timer); check(); }, 180000);
@@ -515,7 +540,7 @@ function PostView({ id, page: pg = 1, floor, title }) {
   async function load(n, where) {
     if (busy) return; busy = true; bad = false; const g = gen; (where === 'top' ? above : foot).replaceChildren(spin());
     try { const r = parsePost(await page('/post-' + id + '-' + n)); if (g !== gen) return; info = { ...r, op: r.op || info?.op }; if (where === 'top') lo = n; else hi = n; hTitle.textContent = r.title; addFloors(r, where); drawHead(); v.title = r.title; if (n === pg && where !== 'top') { document.title = r.title; history_ = [{ id, title: r.title, uid: r.op, cat: r.cat, at: Date.now() }, ...history_.filter(x => x.id !== id)].slice(0, 200); store.set('history', history_); } remember(reads, 'reads', id, Math.max(reads.get(id) || 0, (r.pages - 1) * 10, ...r.floors.map(f => f.floor))); }
-    catch (e) { if (g === gen) { bad = true; foot.replaceChildren(errBox(e, () => { busy = false; load(n, where); })); } }
+    catch (e) { if (g === gen) { bad = true; (where === 'top' ? above : foot).replaceChildren(errBox(e, () => { busy = false; load(n, where); })); } }
     finally { if (g === gen) { busy = false; if (!bad) { io.unobserve(foot); io.observe(foot); } } }
   }
   const prev = () => lo > 1 && load(lo - 1, 'top');
@@ -684,11 +709,11 @@ function MeView() {
 }
 function SettingsView() {
   const line = (t, c) => h('div', { class: 'li' }, t, h('span', { class: 'v' }, c));
-  const sw = h('button', { class: 'sw' + (S.notify ? ' on' : ''), role: 'switch', 'aria-checked': String(S.notify), 'aria-label': '新消息提醒', onclick: () => { S.notify = !S.notify; saveS(); sw.classList.toggle('on', S.notify); sw.setAttribute('aria-checked', S.notify); } });
+  const sw = h('button', { class: 'sw' + (S.notify ? ' on' : ''), role: 'switch', 'aria-checked': String(S.notify), 'aria-label': '新消息提醒', onclick: () => { S.notify = !S.notify; saveS(); sw.classList.toggle('on', S.notify); sw.setAttribute('aria-checked', S.notify); postUnread(); } });
   const tog = k => { const b = h('button', { class: 'sw' + (S[k] ? ' on' : ''), role: 'switch', 'aria-checked': String(S[k]), onclick: () => { S[k] = !S[k]; saveS(); b.classList.toggle('on', S[k]); b.setAttribute('aria-checked', S[k]); } }); return b; };
   const imgLine = h('div'); const drawImg = () => imgLine.replaceChildren(imgOn ? li('img', 'NodeImage 图床', '已连接', () => menu('NodeImage 图床', [['grid', '查看上传历史', () => imgHistory()], ['x', '断开连接', async () => { await native('img.forget').catch(() => { }); imgOn = false; drawImg(); }]])) : li('img', 'NodeImage 图床', '未连接', () => connectImg())); drawImg(); refreshImg().then(drawImg);
   const fld = (k, ph) => h('textarea', { class: 'in', style: 'height:76px;padding:10px 14px;resize:none', placeholder: ph, value: S[k], oninput: e => { S[k] = e.target.value; saveS(); } });
-  const b = h('div', { class: 'scroll' }, h('div', { class: 'narrow' }, h('div', { class: 'card f' }, line('外观', seg([['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']], S.theme, v => { S.theme = v; saveS(); theme(); })), line('正文字号', seg([[14, '小'], [16, '标准'], [18, '大'], [20, '特大']], S.fs, v => { S.fs = v; saveS(); theme(); })), (PLATFORM === 'mac' || PLATFORM === 'windows') && line('界面缩放', seg([[0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%']], ZOOM, v => post({ type: 'zoom', v }))), line('新消息提醒', sw)),
+  const b = h('div', { class: 'scroll' }, h('div', { class: 'narrow' }, h('div', { class: 'card f' }, line('外观', seg([['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']], S.theme, v => { S.theme = v; saveS(); theme(); })), line('正文字号', seg([[14, '小'], [16, '标准'], [18, '大'], [20, '特大']], S.fs, v => { S.fs = v; saveS(); theme(); })), (PLATFORM === 'mac' || PLATFORM === 'windows') && line('界面缩放', seg([[0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%']], ZOOM, v => post({ type: 'zoom', v }))), PLATFORM === 'ios' ? line('图标显示未读数', sw) : PLATFORM !== 'android' && line('新消息提醒', sw)),
     h('div', { class: 'card f' }, line('上传前压缩图片并去除位置信息', tog('compress')), line('隐藏等级不够的帖子', tog('hideLock')), imgLine),
     h('div', { class: 'card' }, h('div', { style: 'font-weight:600;margin-bottom:8px' }, '屏蔽关键词'), fld('words', '标题包含这些词的帖子会隐藏，用空格分隔'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '屏蔽用户'), fld('users', '用户名，用空格分隔'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '关键词提醒'), fld('watch', '每行一个；同一行用空格隔开表示要同时包含。软件打开时，有新帖标题命中就会提醒'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '关键词高亮'), fld('hl', '每行一个，标题和正文里都会标出来'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '快捷回复'), fld('quick', '每行一条')),
     h('div', { class: 'card f' }, li('clock', '清除浏览记录', '', async () => { if (await ask('清除浏览记录', '已读标记、阅读位置和浏览历史会被清除，不影响你的账号。', '清除')) { reads.clear(); places.clear(); history_ = []; for (const k of ['reads', 'places', 'history']) localStorage.removeItem('nsx:' + k); roots.me = null; toast('已清除'); } }), (PLATFORM === 'mac' || PLATFORM === 'windows') && li('link', '网络设置', '加密直连（实验）', () => post({ type: 'network' })), li('globe', '打开官网版', '', () => openOfficial('/#official')), li('link', '备份设置', '复制到剪贴板', () => copy(JSON.stringify({ nodeseek: 1, settings: S }))), li('edit', '恢复设置', '', () => { const t = h('textarea', { class: 'in', style: 'height:130px;padding:12px' , placeholder: '粘贴备份内容' }); const q = sheet('恢复设置', h('div', { style: 'display:grid;gap:12px' }, t, btn('恢复', () => { try { const j = JSON.parse(t.value); if (j.nodeseek !== 1) throw 0; for (const k of Object.keys(S)) if (k in j.settings && typeof j.settings[k] === typeof S[k]) S[k] = j.settings[k]; saveS(); theme(); q.close(); toast('已恢复，重新打开软件后全部生效'); } catch { toast('备份内容不正确'); } }, 'big'))); }), REPO && li('refresh', '检查更新', 'v' + window.__nsx.v, async () => {
@@ -708,13 +733,19 @@ function boot() {
   // 官网脚本仍在底层运行（会话、验证），事件不互相干扰
   for (const t of ['keydown', 'keyup', 'keypress', 'click', 'wheel', 'touchstart', 'touchmove', 'paste']) host.addEventListener(t, e => e.stopPropagation(), { passive: true });
   root.addEventListener('click', e => { const a = e.target.closest?.('a[href]'); if (a && !e.defaultPrevented) { e.preventDefault(); openPath(a.href); } });
-  const vv = window.visualViewport; if (vv && (PLATFORM === 'ios' || PLATFORM === 'android')) { const fit = () => { host.style.height = vv.height + 'px'; host.style.top = vv.offsetTop + 'px'; host.style.bottom = 'auto'; host.style.setProperty('--sab', innerHeight - vv.height > 120 ? '0px' : ''); if (innerHeight - vv.height <= 120) host.style.removeProperty('--sab'); }; vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+  const vv = window.visualViewport; if (vv && (PLATFORM === 'ios' || PLATFORM === 'android')) { const fit = () => { host.style.height = vv.height + 'px'; host.style.top = vv.offsetTop + 'px'; host.style.bottom = 'auto'; host.style.setProperty('--sab', innerHeight - vv.height > 120 ? '0px' : ''); if (innerHeight - vv.height <= 120) host.style.removeProperty('--sab'); }; vv.addEventListener('resize', () => { fit(); const a = root.activeElement; if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && innerHeight - vv.height > 120) setTimeout(() => a.scrollIntoView({ block: 'center' }), 60); }); vv.addEventListener('scroll', fit); }
   root.addEventListener('keydown', keys); document.addEventListener('keydown', keys);
   const p = location.pathname + location.search + location.hash, m = location.pathname.match(/^\/categories\/([\w-]+)/); if (m) feedState.cat = m[1];
   history.replaceState({ nsx: [] }, '', location.pathname.startsWith('/post-') || location.pathname.startsWith('/space/') ? '/' : location.pathname);
   new ResizeObserver(() => requestAnimationFrame(fitRegions)).observe(app);
-  navRefresh(); go(location.pathname.startsWith('/notification') ? 'feed' : 'feed'); showB();
+  navRefresh(); go(location.pathname.startsWith('/notification') ? 'msgs' : 'feed'); showB();
   if (/^\/(post-|space\/|member|search)/.test(p)) openPath(location.origin + p);
+  // 启动页自带的配置：不管从哪个页面启动（首页、帖子、通知），都立刻知道登录状态
+  const bootLogin = () => { if (bootCfg) try { applyCfg(parseCfg(bootCfg)); } catch { } };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootLogin, { once: true }); else bootLogin();
+  // 底层官网页面是隐藏的：取消它的图片下载（几十个头像），页面早点加载完，启动遮罩也能早点消失
+  const dropImgs = () => { if (!document.querySelector('#nsk-body')) return; for (const im of document.body?.querySelectorAll('img') || []) { im.removeAttribute('srcset'); im.removeAttribute('src'); } };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', dropImgs, { once: true }); else dropImgs();
   if (p.startsWith('/award')) go('award');
   // 安全验证页：直接露出官网，让用户本人完成
   const guard = () => { if (document.querySelector('#challenge-form,#challenge-running,.cf-turnstile-wrapper,script[src*="/cdn-cgi/challenge-platform/h/"]') && !document.querySelector('#nsk-body')) { post({ type: 'full', v: false }); host.remove(); useCSS(document, 'html{overflow:auto!important}html>body{display:block!important}'); post({ type: 'ready' }); } };
@@ -722,6 +753,13 @@ function boot() {
   setTimeout(poll, 4000);
   setTimeout(watchPosts, 8000); setInterval(watchPosts, 180000);
   document.addEventListener('dragover', e => e.preventDefault()); document.addEventListener('drop', e => e.preventDefault());
+  // 登录后回到登录前看的帖子或主页
+  // 只在从官网页面（登录页等）回来时跳，且用户一碰屏幕就取消，避免过一会儿突然被拉走
+  const ret = store.get('return'); if (ret) { localStorage.removeItem('nsx:return'); let fromSite = false; try { fromSite = new URL(document.referrer).origin === location.origin; } catch { }
+    if (fromSite && ret.at && Date.now() - ret.at < 9e5 && /^\/(post-|space\/)/.test(ret.p || '') && location.pathname === '/') {
+      const t0 = Date.now(), stop = () => { clearInterval(t); for (const k of ['pointerdown', 'keydown', 'wheel']) root.removeEventListener(k, stop, true); };
+      for (const k of ['pointerdown', 'keydown', 'wheel']) root.addEventListener(k, stop, true);
+      const t = setInterval(() => { if (me) { stop(); if (!stack.length && cur === 'feed') openPath(location.origin + ret.p); } else if (Date.now() - t0 > 8000) stop(); }, 200); } }
   const rs = store.get('resume'); if (rs) { localStorage.removeItem('nsx:resume'); if (Date.now() - rs.at < 9e5 && !rs.edit) { const t0 = Date.now(), t = setInterval(() => { if (me) { clearInterval(t); refreshImg().then(() => { if (rs.reply) openPost({ id: rs.reply }); compose(rs.reply ? { reply: rs.reply, title: rs.title, prefix: rs.prefix } : {}); if (imgOn) toast('图床已连接'); }); } else if (Date.now() - t0 > 15000) clearInterval(t); }, 300); } }
 }
 const handled = new WeakSet();

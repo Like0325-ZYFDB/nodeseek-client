@@ -98,11 +98,22 @@ public class MainActivity extends Activity {
             boolean img = currentHost.endsWith("nodeimage.com") || currentHost.equals("seek.li") || currentHost.endsWith(".seek.li");
             WebView c = new WebView(MainActivity.this); setup(c);
             if (img) { // 图床授权弹窗
-                popup = new Dialog(MainActivity.this, android.R.style.Theme_DeviceDefault_Light_NoActionBar); popup.setContentView(c); popup.setOnDismissListener(x -> c.destroy()); popup.show();
+                popup = new Dialog(MainActivity.this, android.R.style.Theme_DeviceDefault_Light_NoActionBar); popup.setContentView(popupView(c)); popup.setOnDismissListener(x -> c.destroy()); popup.show();
             } else c.setWebViewClient(new WebViewClient() { // 普通新窗口：交给系统浏览器
                 @Override public boolean shouldOverrideUrlLoading(WebView x, WebResourceRequest r) { Uri u = r.getUrl(); if (page(u.getHost())) web.loadUrl(u.toString()); else external(u); main.post(x::destroy); return true; }
             });
             ((WebView.WebViewTransport) msg.obj).setWebView(c); msg.sendToTarget(); return true;
+        }
+        /** 授权弹窗：顶部标题栏带关闭按钮，和 iOS、电脑版一致 */
+        private View popupView(WebView c) {
+            float dp = getResources().getDisplayMetrics().density;
+            LinearLayout box = new LinearLayout(MainActivity.this); box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(Color.WHITE); box.setFitsSystemWindows(true);
+            FrameLayout bar = new FrameLayout(MainActivity.this); bar.setBackgroundColor(0xFFF3F5F2);
+            Button close = new Button(MainActivity.this, null, android.R.attr.borderlessButtonStyle); close.setText("关闭"); close.setTextColor(0xFF1D8F50); close.setOnClickListener(v -> { if (popup != null) { popup.dismiss(); popup = null; } });
+            TextView title = new TextView(MainActivity.this); title.setText("NodeSeek 授权"); title.setTextColor(0xFF1B211D); title.setTextSize(17); title.setGravity(Gravity.CENTER);
+            bar.addView(title, new FrameLayout.LayoutParams(-1, -1)); bar.addView(close, new FrameLayout.LayoutParams(-2, -1, Gravity.START | Gravity.CENTER_VERTICAL));
+            box.addView(bar, new LinearLayout.LayoutParams(-1, (int) (52 * dp))); box.addView(c, new LinearLayout.LayoutParams(-1, 0, 1));
+            return box;
         }
         @Override public void onCloseWindow(WebView w) { if (popup != null) { popup.dismiss(); popup = null; } }
         @Override public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams p) {
@@ -122,7 +133,7 @@ public class MainActivity extends Activity {
     }
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        web.evaluateJavascript("!!(window.__nsx&&window.__nsx.back&&window.__nsx.back())", v -> { if ("true".equals(v)) return; if (web.canGoBack() && !"https://www.nodeseek.com/".equals(web.getUrl())) web.goBack(); else moveTaskToBack(true); });
+        web.evaluateJavascript("!!(window.__nsx&&window.__nsx.back&&window.__nsx.back())", v -> { if ("true".equals(v)) return; String cur = web.getUrl(); Uri cu = cur == null ? null : Uri.parse(cur); if (web.canGoBack() && !(cu != null && own(cu.getHost()) && "/".equals(cu.getPath()))) web.goBack(); else moveTaskToBack(true); });
     }
     @Override protected void onPause() { super.onPause(); resumed = false; web.onPause(); CookieManager.getInstance().flush(); }
     @Override protected void onResume() { super.onResume(); resumed = true; web.onResume(); }

@@ -790,6 +790,7 @@ const handled = new WeakSet();
 function keys(e) {
   if (handled.has(e)) return; handled.add(e);
   const mod = e.metaKey || e.ctrlKey, inField = /^(INPUT|TEXTAREA|SELECT)$/.test((e.composedPath()[0] || {}).tagName);
+  if (e.isComposing || e.keyCode === 229) return; /* 输入法候选中：Esc 只取消候选，不关闭编辑器 */
   if (e.key === 'Escape') { window.__nsx.back(); return; }
   if (mod && e.key === 'k') { e.preventDefault(); go('search'); return; } if (mod && e.key === 'n') { e.preventDefault(); compose({}); return; }
   const lb = app.querySelector('.ov.lb'); if (lb?.next && /^Arrow(Left|Right)$/.test(e.key)) return lb.next(e.key === 'ArrowLeft' ? -1 : 1);

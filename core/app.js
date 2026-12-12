@@ -318,12 +318,21 @@ function attach() { document.documentElement.append(host); theme(); requestAnima
 function officialMode() {
   post({ type: 'full', v: false });
   useCSS(root, ':host{all:initial;position:fixed;left:14px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:2147483000}button{font:600 14px -apple-system,"PingFang SC","Microsoft YaHei UI",sans-serif;background:#1d8f50;color:#fff;border:0;border-radius:22px;height:44px;padding:0 18px;box-shadow:0 6px 24px #0004;cursor:pointer}');
-  root.append(h('button', { onclick: () => location.assign('/') }, '← 返回 App'));
+  root.append(h('button', { onclick: () => { if (location.pathname === '/' && !location.search) { history.replaceState(null, '', '/'); location.reload(); } else location.assign('/'); } }, '← 返回 App'));
   if (location.pathname !== '/connect') attach(); else post({ type: 'ready' });
 }
 if (official) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', officialMode); else officialMode(); return; }
 const openMail = () => location.assign('https://seek.li/');
-const openOfficial = p => location.assign(p.includes('#') ? p : p + (APP_ROUTE.test(new URL(p, location.origin).pathname) ? '#official' : ''));
+const openOfficial = p => {
+  const target = p.includes('#') ? p : p + (APP_ROUTE.test(new URL(p, location.origin).pathname) ? '#official' : '');
+  const u = new URL(target, location.origin);
+  if (u.origin === location.origin && u.pathname === location.pathname && u.search === location.search) {
+    history.replaceState(null, '', u.pathname + u.search + u.hash);
+    location.reload();
+  } else {
+    location.assign(u.href);
+  }
+};
 
 /* ───────── 网络 ───────── */
 class Err extends Error { constructor(m, o) { super(m); Object.assign(this, o); } }

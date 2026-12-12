@@ -954,7 +954,6 @@ function FeedView() {
       inf.list.prepend(...newNodes);
       // 若用户正在下方阅读，精确补偿高度，视野 0 像素跳动
       if (prevScrollTop > 10) box.scrollTop = prevScrollTop + (box.scrollHeight - prevHeight);
-      warmTopPosts(freshList.slice(0, newNodes.length));
     }
   }
   const inf = infinite(box, async n => {
@@ -964,7 +963,7 @@ function FeedView() {
       if (cached) {
         usedCacheOnFirst = true;
         const items = applyFirstPage(cached);
-        if (Date.now() - cached.at > FEED_STALE) setTimeout(() => revalidate(false), 120);
+        if (!me || Date.now() - cached.at > FEED_STALE) setTimeout(() => revalidate(!me), 120);
         return { items, more: cached.more };
       }
     }
@@ -1760,8 +1759,23 @@ function boot() {
   navRefresh(); go(location.pathname.startsWith('/notification') ? 'feed' : 'feed'); showB();
   if (/^\/(post-|space\/|member|search)/.test(p)) openPath(location.origin + p);
   if (p.startsWith('/award')) go('award');
-  // 安全验证页：直接露出官网，让用户本人完成
-  const guard = () => { if (document.querySelector('#challenge-form,#challenge-running,.cf-turnstile-wrapper,script[src*="/cdn-cgi/challenge-platform/h/"]') && !document.querySelector('#nsk-body')) { post({ type: 'full', v: false }); host.remove(); useCSS(document, 'html{overflow:auto!important}html>body{display:block!important}'); post({ type: 'ready' }); } };
+  // 安全验证页：直接露出官网，让用户本人完成；正常页面直接从首屏 DOM 读取登录态与版块（零额外请求）
+  const hydrateBootCfg = () => {
+    try {
+      const s = txt(document.querySelector('script#temp-script'));
+      if (!s) return;
+      const cfg = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))));
+      if (cfg && 'user' in cfg) setMe(cfg.user);
+      if (cfg?.allCategory?.length) cats = cfg.allCategory.filter(c => !c.adminOnly);
+    } catch { }
+  };
+  const guard = () => {
+    if (document.querySelector('#challenge-form,#challenge-running,.cf-turnstile-wrapper,script[src*="/cdn-cgi/challenge-platform/h/"]') && !document.querySelector('#nsk-body')) {
+      post({ type: 'full', v: false }); host.remove(); useCSS(document, 'html{overflow:auto!important}html>body{display:block!important}'); post({ type: 'ready' });
+      return;
+    }
+    hydrateBootCfg();
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', guard); else guard();
   setTimeout(poll, 4000);
   setTimeout(watchPosts, 8000); setInterval(watchPosts, 180000);

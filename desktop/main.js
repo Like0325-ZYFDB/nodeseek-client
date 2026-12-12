@@ -157,11 +157,12 @@ async function imageHost(m) {
   if (m.type === 'img.upload') { url = 'https://api.nodeimage.com/api/upload'; const bd = 'nsx' + Date.now() + Math.random().toString(36).slice(2), head = `--${bd}\r\nContent-Disposition: form-data; name="image"; filename="${/^[\w.-]+$/.test(m.name) ? m.name : 'image.jpg'}"\r\nContent-Type: ${/^image\/[\w.+-]+$/.test(m.mime) ? m.mime : 'image/jpeg'}\r\n\r\n`; o = { ...o, method: 'POST', headers: { ...o.headers, 'Content-Type': 'multipart/form-data; boundary=' + bd }, body: Buffer.concat([Buffer.from(head), Buffer.from(String(m.data), 'base64'), Buffer.from(`\r\n--${bd}--\r\n`)]) }; }
   const r = await net.fetch(url, { ...o, credentials: 'omit' }); return { status: r.status, body: await r.text() };
 }
+let notes = []; // 留住通知对象的引用：被回收后点通知不会触发 click，打不开对应帖子
 ipcMain.on('nsx', (e, m) => {
   if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame || !own(e.senderFrame.url) || isMail(e.senderFrame.url)) return;
   if (/^img\./.test(m.type)) { const s = e.sender; imageHost(m).then(v => !s.isDestroyed() && s.send('nsx-reply', m.id, true, v), x => !s.isDestroyed() && s.send('nsx-reply', m.id, false, x.message)); return; }
   if (m.type === 'unread') { const n = Number(m.count) || 0; if (MAC) app.setBadgeCount(n); win.setTitle(n ? `(${n}) NodeSeek` : 'NodeSeek'); }
-  if (m.type === 'notify' && !win.isFocused()) { const n = new Notification({ title: String(m.title), body: String(m.body) }); n.on('click', () => { if (!win) return; win.show(); win.focus(); if (Number.isSafeInteger(m.post)) win.webContents.send('nsx-cmd', 'open', m.post); }); n.show(); if (!MAC) win.flashFrame(true); }
+  if (m.type === 'notify' && !win.isFocused()) { const n = new Notification({ title: String(m.title), body: String(m.body) }); notes = [...notes.slice(-19), n]; n.on('click', () => { if (!win) return; win.show(); win.focus(); if (Number.isSafeInteger(m.post)) win.webContents.send('nsx-cmd', 'open', m.post); }); n.show(); if (!MAC) win.flashFrame(true); }
   if (m.type === 'open') external(m.url);
   if (m.type === 'network') openNet();
   if (m.type === 'zoom') setZoom(ZS.includes(Number(m.v)) ? Number(m.v) : 1);

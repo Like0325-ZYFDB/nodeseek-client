@@ -66,7 +66,7 @@ let history_ = store.get('history', []);
 function remember(map, key, id, v, cap = 1500) { map.delete(id); map.set(id, v); while (map.size > cap) map.delete(map.keys().next().value); store.set(key, [...map]); }
 
 /* ───────── 大容量两级 SWR 缓存（内存 + IndexedDB）+ 后台礼貌预热队列 ───────── */
-const FEED_TTL = 86400000, FEED_STALE = 35000, POST_TTL = 259200000, POST_STALE = 55000, SPACE_TTL = 86400000, SEARCH_TTL = 90000;
+const FEED_TTL = 86400000, FEED_STALE = 120000, POST_TTL = 259200000, POST_STALE = 120000, SPACE_TTL = 86400000, SEARCH_TTL = 90000;
 const MAX_FEED_MEM = 48, MAX_POST_MEM = 320, MAX_POST_DB = 500, MAX_SPACE_MEM = 120, MAX_SEARCH_MEM = 36;
 const feedMem = new Map(), postMem = new Map(), spaceMem = new Map(), msgMem = new Map(), searchMem = new Map(), userSearchMem = new Map();
 let hoverTimer = null, warmPausedUntil = 0, warmBusy = false;
@@ -228,7 +228,7 @@ async function pumpWarm() {
   } finally {
     warmSeen.delete(job.key);
     warmBusy = false;
-    if (warmQueue.length && Date.now() >= warmPausedUntil) setTimeout(pumpWarm, 850);
+    if (warmQueue.length && Date.now() >= warmPausedUntil) setTimeout(pumpWarm, 2500);
   }
 }
 function prefetchPost(id, pg = 1, high = false) {
@@ -481,7 +481,7 @@ async function poll() {
     if (uc) setUnread(uc);
   } catch { }
 }
-setInterval(poll, 20000);
+setInterval(poll, 45000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); if (me && (cur === 'me' || Date.now() - meSyncAt > 60000)) syncMe({ withProgress: cur === 'me' }); } });
 /* 图床 */
 let imgOn = false;
@@ -874,8 +874,6 @@ function row(p) {
   const seen = reads.get(p.id), extra = seen != null ? p.replies - seen : 0;
   const el = h('button', {
     class: 'row' + (seen != null ? ' read' : ''),
-    onmouseenter: () => { if (!isWide()) return; clearTimeout(hoverTimer); hoverTimer = setTimeout(() => prefetchPost(p.id, 1, true), 160); },
-    onmouseleave: () => { clearTimeout(hoverTimer); },
     oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); showPostMenu(e, p, el); },
     onclick: () => {
       app.querySelectorAll('.row.sel').forEach(x => x.classList.remove('sel'));
@@ -911,7 +909,6 @@ function FeedView() {
     drawPins(cat ? [] : (r.tops || []));
     navRefresh();
     const filtered = (r.list || []).filter(p => !seen.has(p.id) && seen.add(p.id) && !hiddenBy(p));
-    warmTopPosts(filtered);
     return filtered.map(row);
   }
   // 真正的零跳动无感原地合并：已有帖子原地更新回复/时间，全新帖子静默插入并补偿滚动位置
@@ -977,7 +974,6 @@ function FeedView() {
       return { items: applyFirstPage(r), more: r.more };
     }
     const items = r.list.filter(p => !seen.has(p.id) && seen.add(p.id) && !hiddenBy(p));
-    warmTopPosts(items.slice(0, 6));
     return { items: items.map(row), more: r.more };
   });
   async function revalidate(force = false) {
@@ -997,8 +993,8 @@ function FeedView() {
   const refresh = (bypassCache = true) => { usedCacheOnFirst = bypassCache; return inf.reset(); };
   const normalWrap = h('div'), searchWrap = h('div', { hidden: true });
   add(normalWrap, [pins, inf.els]); add(inner, [normalWrap, searchWrap]); add(box, [inner]); pull(box, () => activeQ ? runSearch(activeQ, true) : refresh(true));
-  // 每 45 秒全自动无感刷新当前版块，窗口切回前台时也自动静默校验
-  const timer = setInterval(() => { if (cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(true); }, 45000);
+  // 每 3 分钟自动静默刷新当前版块（后台隐藏时不发请求），窗口切回前台时按需校验
+  const timer = setInterval(() => { if (!document.hidden && cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(true); }, 180000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && cur === 'feed' && roots.feed?.box === box && !activeQ) revalidate(false); });
   const name = cats.find(c => c.key === cat)?.cn_text || '首页';
   const catName = cats.find(c => c.key === cat)?.cn_text || '';
@@ -1308,7 +1304,6 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
     }
     const syncRead = rec => markRead(id, Math.max(expectedReplies || 0, rec?.replies || 0, rec?.pages ? (rec.pages - 1) * 10 : 0, ...(rec?.floors || []).map(f => f.floor)));
     syncRead(r);
-    if (hi < r.pages) prefetchPost(id, hi + 1);
     if (fromCache) {
       const maxFl = Math.max((r.pages - 1) * 10, ...r.floors.map(f => f.floor));
       const missingFloor = targetFloor && n === Math.max(1, Math.ceil(targetFloor / 10)) && !r.floors.some(f => f.floor === targetFloor);
@@ -1356,7 +1351,7 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
         const goal = Math.max(1, Math.min(info?.pages || targetPage, targetPage));
         if (hi < goal) {
           foot.replaceChildren(spin());
-          const CONC = 4;
+          const CONC = 2;
           for (let p = hi + 1; p <= goal; p += CONC) {
             const batchPages = [];
             for (let k = p; k < p + CONC && k <= goal; k++) batchPages.push(k);
@@ -1365,7 +1360,7 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
             results.forEach(({ r, fromCache, cachedAt }, i) => {
               applyPageResult(batchPages[i], r, fromCache, cachedAt, g, { targetFloor });
             });
-            if (p + CONC <= goal && goal - hi > 6) await new Promise(r => setTimeout(r, 80));
+            if (p + CONC <= goal) await new Promise(r => setTimeout(r, 250));
           }
         } else if (forceTarget && goal >= 1) {
           const { r } = await fetchOnePage(goal, true);
@@ -1492,10 +1487,10 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
   const botBtn = h('button', { class: 'float-btn', title: '直达底部 / 最新回复', 'aria-label': '直达底部', onclick: async () => { if (!info) return; await ensureUpTo(info.pages, true); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); } }, ico('arrowDown', 18));
   const v = makeView({ title: title || '帖子', path: '/post-' + id + '-' + initPage, head: head(hTitle, [opBtn, ib('more', '更多', () => menu('更多', [['link', '复制链接', () => copy(url)], ['hash', '直达最新回复', async () => { if (!info) return; await ensureUpTo(info.pages, true); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); }], ['globe', '在官网打开（投票、管理等）', () => openOfficial('/post-' + id + '-' + curPage)], ['ext', '用系统浏览器打开', () => post({ type: 'open', url }) ]]))]),
     body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column;position:relative' }, box, h('div', { class: 'float-ctl' }, topBtn, jumpBtn, botBtn), h('div', { class: 'bar' }, say, favBtn, pgBtn)) });
-  // 帖子详情每 60 秒自动静默拉取最新回复，无感追加到底部
+  // 帖子详情每 3 分钟自动静默拉取最新回复（窗口隐藏时不发请求）
   const postTimer = setInterval(() => {
     if (!v.node.isConnected) return clearInterval(postTimer);
-    if (!info || busy || ensuring || hi < info.pages) return;
+    if (document.hidden || !info || busy || ensuring || hi < info.pages) return;
     page('/post-' + id + '-' + info.pages).then(res => {
       if (!v.node.isConnected) return;
       const fresh = parsePost(res);
@@ -1505,7 +1500,7 @@ function PostView({ id, page: pg = 1, floor, title, replies: expectedReplies = 0
       drawHead();
       markRead(id, Math.max(fresh.replies || 0, (fresh.pages - 1) * 10, ...fresh.floors.map(f => f.floor)));
     }).catch(() => { });
-  }, 60000);
+  }, 180000);
   v.postId = id; v.reply = reply;
   v.refresh = () => ensureUpTo(Math.max(hi || 1, curPage), true);
   pull(box, () => reloadAll(curPage, null, true));
@@ -1620,7 +1615,7 @@ function MsgsView() {
   }
   drawSeg();
   const ptrHost = h('div'); pull(box, () => load(false)); load(false);
-  const mTimer = setInterval(() => { if (cur === 'msgs' && roots.msgs?.body?.contains(box)) load(true); }, 60000);
+  const mTimer = setInterval(() => { if (!document.hidden && cur === 'msgs' && roots.msgs?.body?.contains(box)) load(true); }, 120000);
   const all = async () => { try { await Promise.all(['at-me', 'reply-to-me', 'message'].map(k => api('/api/notification/' + k + '/markViewed?all=true', {}))); setUnread({}); toast('已全部标为已读'); load(true); } catch (e) { oops(e); } };
   return { refresh: () => load(true), openKind, updateTabs: drawSeg, onshow: () => openKind(''), head: head('消息', [btn('全部已读', all, 'g')], true), body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' }, h('div', { style: 'padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)' }, segBar), box) };
 }
@@ -1770,8 +1765,6 @@ function boot() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', guard); else guard();
   setTimeout(poll, 4000);
   setTimeout(watchPosts, 8000); setInterval(watchPosts, 180000);
-  // 启动 2.5 秒后静默预缓存热门版块和推荐阅读，切版块全员 0ms 秒开
-  setTimeout(() => { idbReady.then(warmBoards); }, 2500);
   document.addEventListener('dragover', e => e.preventDefault()); document.addEventListener('drop', e => e.preventDefault());
   const rs = store.get('resume'); if (rs) { localStorage.removeItem('nsx:resume'); if (Date.now() - rs.at < 9e5 && !rs.edit) { const t0 = Date.now(), t = setInterval(() => { if (me) { clearInterval(t); refreshImg().then(() => { if (rs.reply) openPost({ id: rs.reply }); compose(rs.reply ? { reply: rs.reply, title: rs.title, prefix: rs.prefix } : {}); if (imgOn) toast('图床已连接'); }); } else if (Date.now() - t0 > 15000) clearInterval(t); }, 300); } }
 }

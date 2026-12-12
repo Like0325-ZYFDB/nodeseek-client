@@ -192,7 +192,7 @@ function setMe(u) {
 function setUnread(c) {
   const n = { all: num(c.all), atMe: num(c.atMe), reply: num(c.reply), message: num(c.message) };
   if (n.all > unread.all && S.notify) post({ type: 'notify', title: 'NodeSeek', body: n.message > unread.message ? '收到新的私信' : '你有 ' + n.all + ' 条未读消息' });
-  unread = n; navRefresh(); postUnread();
+  unread = n; navRefresh(); postUnread(); roots.msgs?.onunread?.();
 }
 /* iOS 的 App 在后台不运行脚本，提醒只能是图标上的未读数，由「新消息提醒」开关控制 */
 const postUnread = () => post({ type: 'unread', count: PLATFORM === 'ios' && !S.notify ? 0 : unread.all });
@@ -678,7 +678,10 @@ function MsgsView() {
   }
   const ptrHost = h('div'); pull(box, load); load();
   const all = async () => { try { await Promise.all(['at-me', 'reply-to-me', 'message'].map(k => api('/api/notification/' + k + '/markViewed?all=true', {}))); setUnread({}); toast('已全部标为已读'); load(); } catch (e) { oops(e); } };
-  return { refresh: load, head: head('消息', [btn('全部已读', all, 'g'), ib('refresh', '刷新', load)], true), body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' }, h('div', { style: 'padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)' }, seg([['reply-to-me', '回复我的' + (unread.reply ? ' ' + unread.reply : '')], ['at-me', '@我的' + (unread.atMe ? ' ' + unread.atMe : '')], ['message', '私信' + (unread.message ? ' ' + unread.message : '')]], kind, k => { kind = k; load(); })), box) };
+  /* 分段上的未读数随 setUnread 刷新，读完或「全部已读」后数字会消失 */
+  const tabs = () => seg([['reply-to-me', '回复我的' + (unread.reply ? ' ' + unread.reply : '')], ['at-me', '@我的' + (unread.atMe ? ' ' + unread.atMe : '')], ['message', '私信' + (unread.message ? ' ' + unread.message : '')]], kind, k => { kind = k; load(); });
+  const segBox = h('div', { style: 'padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)' }, tabs());
+  return { refresh: load, onunread: () => segBox.replaceChildren(tabs()), head: head('消息', [btn('全部已读', all, 'g'), ib('refresh', '刷新', load)], true), body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' }, segBox, box) };
 }
 function ChatView(uid, name) {
   const box = h('div', { class: 'scroll' }), list = h('div', { class: 'chat' }), ta = h('textarea', { placeholder: '发私信给 ' + name, rows: 1 }); box.append(list);

@@ -296,7 +296,8 @@ function imageConnect() {
 
 /* ───────── 根节点 ───────── */
 const APP_ROUTE = /^\/($|page-\d+$|categories\/[\w-]+|post-\d+|space\/\d+|search$|award|notification|member$)/;
-const official = !APP_ROUTE.test(location.pathname) || /official/.test(location.hash);
+const cfVerifyMode = location.hash === '#cf-verify';
+const official = !APP_ROUTE.test(location.pathname) || /official/.test(location.hash) || cfVerifyMode;
 const host = document.createElement('nsx-app');
 const root = host.attachShadow({ mode: 'open' });
 function sheetOf(css) { const s = new CSSStyleSheet(); s.replaceSync(css); return s; }
@@ -314,8 +315,25 @@ function viewportMeta() {
 }
 function attach() { document.documentElement.append(host); theme(); requestAnimationFrame(() => requestAnimationFrame(() => post({ type: 'ready' }))); }
 
-/* 官网页面（登录、设置、抽奖、星辰等）：只加一个返回按钮 */
+/* 官网页面（登录、设置、抽奖、星辰等）：只加一个返回按钮；若是自动验证页且已通过则自动回到原页面 */
 function officialMode() {
+  if (cfVerifyMode && document.querySelector('#nsk-body')) {
+    let target = '/';
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('nsx:cf_return') || 'null');
+      if (saved && Date.now() - saved.at < 300000 && typeof saved.path === 'string' && saved.path.startsWith('/')) {
+        target = saved.path;
+      }
+    } catch { }
+    const u = new URL(target, location.origin);
+    if (u.origin === location.origin && u.pathname === location.pathname && u.search === location.search) {
+      history.replaceState(null, '', u.pathname + u.search);
+      location.reload();
+    } else {
+      location.replace(u.pathname + u.search);
+    }
+    return;
+  }
   post({ type: 'full', v: false });
   useCSS(root, ':host{all:initial;position:fixed;left:14px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:2147483000}button{font:600 14px -apple-system,"PingFang SC","Microsoft YaHei UI",sans-serif;background:#1d8f50;color:#fff;border:0;border-radius:22px;height:44px;padding:0 18px;box-shadow:0 6px 24px #0004;cursor:pointer}');
   root.append(h('button', { onclick: () => { if (location.pathname === '/' && !location.search) { history.replaceState(null, '', '/'); location.reload(); } else location.assign('/'); } }, '← 返回 App'));
@@ -548,7 +566,33 @@ function need() { if (me) return true; sheet('登录后继续', h('div', {}, h('
 /* ───────── 组件 ───────── */
 let toastEl;
 function toast(m, act, fn) { toastEl?.remove(); const t = toastEl = h('div', { class: 'toast', role: 'status' }, h('span', {}, m), act && h('button', { onclick: () => { t.remove(); fn(); } }, act)); app.append(t); setTimeout(() => t.remove(), act ? 6000 : 2600); }
-const oops = e => { if (e.challenge) return toast('需要完成安全验证', '去验证', () => openOfficial(location.pathname)); if (e.login) return need(); toast(e.message || '操作失败'); };
+let cfRedirecting = false;
+function startChallengeVerify(manual = false) {
+  if (cfRedirecting) return true;
+  if (!manual) {
+    if (document.hidden) return false;
+    try {
+      const last = Number(sessionStorage.getItem('nsx:cf_verify_at') || 0);
+      if (Date.now() - last < 12000) return false;
+    } catch { }
+  }
+  cfRedirecting = true;
+  try {
+    sessionStorage.setItem('nsx:cf_verify_at', String(Date.now()));
+    const topPath = stack.at(-1)?.path || '';
+    const curPath = (topPath && topPath.startsWith('/')) ? topPath : (location.pathname + location.search);
+    sessionStorage.setItem('nsx:cf_return', JSON.stringify({
+      path: curPath || '/',
+      tab: cur || 'feed',
+      cat: feedState.cat || '',
+      at: Date.now()
+    }));
+  } catch { }
+  toast('需要安全验证，正在前往验证页…');
+  setTimeout(() => openOfficial('/#cf-verify'), 80);
+  return true;
+}
+const oops = e => { if (e.challenge) { if (!startChallengeVerify(false)) toast('需要完成安全验证', '去验证', () => startChallengeVerify(true)); return; } if (e.login) return need(); toast(e.message || '操作失败'); };
 function overlay(el, cls = '', canClose) {
   const o = h('div', { class: 'ov ' + cls, onclick: e => e.target === o && o.close() }, ...[el].flat());
   o.close = async force => { if (!force && canClose && await canClose() === false) return; o.remove(); };
@@ -564,7 +608,10 @@ const ask = (title, text, ok = '确定') => new Promise(res => {
 const menu = (title, items) => { const ov = sheet(title, h('div', { class: 'card f', style: 'margin:0' }, items.filter(Boolean).map(([i, t, fn]) => h('button', { class: 'li', onclick: () => { ov.close(); fn(); } }, ico(i), t)))); };
 async function copy(t) { try { await navigator.clipboard.writeText(t); } catch { const a = h('textarea', { value: t, style: 'position:fixed;opacity:0' }); root.append(a); a.select(); document.execCommand('copy'); a.remove(); } toast('已复制'); }
 const spin = () => h('div', { class: 'spin', role: 'status', 'aria-label': '加载中' });
-function errBox(e, retry) { return h('div', { class: 'err' }, h('div', {}, e.message || '出错了'), e.challenge ? btn('去完成验证', () => openOfficial(location.pathname), 's') : e.login ? btn('登录', login, 's') : null, retry && btn('重试', retry, e.challenge ? 'g' : 's'), e.net && (PLATFORM === 'mac' || PLATFORM === 'windows') && btn('网络设置', () => post({ type: 'network' }), 'g')); }
+function errBox(e, retry) {
+  if (e?.challenge) setTimeout(() => startChallengeVerify(false), 60);
+  return h('div', { class: 'err' }, h('div', {}, e.message || '出错了'), e.challenge ? btn('去完成验证', () => startChallengeVerify(true), 's') : e.login ? btn('登录', login, 's') : null, retry && btn('重试', retry, e.challenge ? 'g' : 's'), e.net && (PLATFORM === 'mac' || PLATFORM === 'windows') && btn('网络设置', () => post({ type: 'network' }), 'g'));
+}
 function seg(opts, val, fn) { const el = h('div', { class: 'seg' }); const draw = () => el.replaceChildren(...opts.map(([k, t]) => h('button', { class: k === val ? 'on' : '', 'aria-pressed': String(k === val), onclick: () => { val = k; draw(); fn(k); } }, t))); draw(); return el; }
 function infinite(box, load, empty = '这里还没有内容') {
   const list = h('div'), foot = h('div', { class: 'foot' }); let n = 1, busy = false, done = false, bad = false, gen = 0;
@@ -1812,6 +1859,20 @@ function boot() {
       return;
     }
     hydrateBootCfg();
+    // 验证通过后自动恢复撞盾前所在页面/Tab
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('nsx:cf_return') || 'null');
+      if (saved) {
+        sessionStorage.removeItem('nsx:cf_return');
+        if (Date.now() - saved.at < 300000) {
+          if (saved.tab && saved.tab !== 'feed' && ROOTS[saved.tab]) go(saved.tab);
+          else if (saved.cat && saved.cat !== feedState.cat) openFeed(saved.cat, false);
+          if (saved.path && /^\/(post-|space\/|member|search)/.test(saved.path) && saved.path !== p) {
+            openPath(location.origin + saved.path);
+          }
+        }
+      }
+    } catch { }
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', guard); else guard();
   setTimeout(() => cfLog('startup', { path: location.pathname }), 1500);

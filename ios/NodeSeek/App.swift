@@ -202,12 +202,14 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         return nil
     }
     func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler done: @escaping @MainActor () -> Void) {
-        let a = UIAlertController(title: nil, message: m, preferredStyle: .alert); a.addAction(.init(title: "好", style: .default) { _ in done() }); present(a, animated: true)
+        let a = UIAlertController(title: nil, message: m, preferredStyle: .alert); a.addAction(.init(title: "好", style: .default) { _ in done() }); topmost.present(a, animated: true)
     }
     func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler done: @escaping @MainActor (Bool) -> Void) {
         let a = UIAlertController(title: nil, message: m, preferredStyle: .alert)
-        a.addAction(.init(title: "取消", style: .cancel) { _ in done(false) }); a.addAction(.init(title: "确定", style: .default) { _ in done(true) }); present(a, animated: true)
+        a.addAction(.init(title: "取消", style: .cancel) { _ in done(false) }); a.addAction(.init(title: "确定", style: .default) { _ in done(true) }); topmost.present(a, animated: true)
     }
+    /// 授权弹窗开着时它里面的页面也会弹 alert/confirm：要从最上层弹出，否则 present 失败、回调永远不被调用，页面卡住
+    private var topmost: UIViewController { var t: UIViewController = self; while let p = t.presentedViewController, !p.isBeingDismissed { t = p }; return t }
 }
 
 /// WKUserContentController 会强引用 handler，用弱代理避免循环引用

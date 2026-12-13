@@ -80,8 +80,8 @@ function create() {
   win.on('closed', () => { win = null; });
   const wc = win.webContents;
   wc.setWindowOpenHandler(({ url }) => {
-    // 图床授权弹窗：nodeimage.com → about:blank / api.nodeimage.com / nodeseek.com/connect
-    if (/^https:\/\/([\w-]+\.)?nodeimage\.com\//.test(wc.getURL()) && (!url || url === 'about:blank' || own(url))) {
+    // 授权弹窗放行：nodeimage.com 图床 与 seek.li 论坛邮箱 → nodeseek.com/connect（保留 window.opener 回调）
+    if (/^https:\/\/([\w-]+\.)?(nodeimage\.com|seek\.li)\//.test(wc.getURL()) && (!url || url === 'about:blank' || own(url))) {
       return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 660, parent: win, titleBarStyle: 'default', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } } };
     }
     if (own(url)) win.loadURL(url); else external(url); return { action: 'deny' }; });

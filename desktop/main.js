@@ -1,7 +1,7 @@
 const { app, BrowserWindow, net, session, safeStorage, Menu, shell, ipcMain, Notification, nativeTheme, nativeImage, screen, Tray } = require('electron');
 const path = require('path'), fs = require('fs');
 const HOME = 'https://www.nodeseek.com/', MAC = process.platform === 'darwin';
-const own = u => { try { const x = new URL(u); return x.protocol === 'https:' && /^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(x.hostname); } catch { return false; } };
+const own = u => { try { const x = new URL(u); return x.protocol === 'https:' && /^(([\w-]+\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(x.hostname); } catch { return false; } };
 const isMail = u => { try { return /(^|\.)seek\.li$/.test(new URL(u).hostname); } catch { return true; } };
 const external = u => { try { if (['https:', 'http:', 'mailto:'].includes(new URL(u).protocol)) shell.openExternal(u); } catch { } };
 let win, tray = null, quitting = false;
@@ -80,8 +80,10 @@ function create() {
   win.on('closed', () => { win = null; });
   const wc = win.webContents;
   wc.setWindowOpenHandler(({ url }) => {
-    // 图床授权弹窗：nodeimage.com → nodeseek.com/connect
-    if (/^https:\/\/(www\.)?nodeimage\.com\//.test(wc.getURL()) && own(url)) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 640, parent: win, titleBarStyle: 'default', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } } };
+    // 图床授权弹窗：nodeimage.com → about:blank / api.nodeimage.com / nodeseek.com/connect
+    if (/^https:\/\/([\w-]+\.)?nodeimage\.com\//.test(wc.getURL()) && (!url || url === 'about:blank' || own(url))) {
+      return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 660, parent: win, titleBarStyle: 'default', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } } };
+    }
     if (own(url)) win.loadURL(url); else external(url); return { action: 'deny' }; });
   wc.on('did-finish-load', () => { if (own(wc.getURL())) { wc.setZoomFactor(zoom); wc.send('nsx-cmd', 'zoom', zoom); } });
   wc.on('zoom-changed', (_, d) => zoomStep(d === 'in' ? 1 : -1));

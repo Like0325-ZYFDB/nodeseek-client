@@ -502,7 +502,7 @@ function FeedView() {
   return { box, refresh, head: head(name, [seg([['replyTime', '新评论'], ['postTime', '新帖子']], S.sort, v => { S.sort = v; saveS(); box.scrollTop = 0; refresh(); }), ib('refresh', '刷新', () => { box.scrollTop = 0; refresh(); }), ib('search', '搜索', () => go('search'), 'mob')], true), body };
 }
 function AwardView() {
-  const box = h('div', { class: 'scroll' }); const inf = infinite(box, async n => { const r = parseFeed(await page(n > 1 ? '/award/page-' + n : '/award')); return { items: r.list.map(row), more: r.more }; }); add(box, inf.els); pull(box, inf.reset);
+  const box = h('div', { class: 'scroll' }); const inf = infinite(box, async n => { const r = parseFeed(await page(n > 1 ? '/award/page-' + n : '/award')); return { items: r.list.filter(p => !hiddenBy(p)).map(row), more: r.more }; }); add(box, inf.els); pull(box, inf.reset);
   return { head: head('推荐阅读', null, true), body: box };
 }
 function BoardsView() {

@@ -185,7 +185,7 @@ async function api(path, body) {
 }
 function setMe(u) {
   const was = me?.id, n = u && num(u.member_id) ? { id: num(u.member_id), name: u.member_name, coin: num(u.coin), stardust: num(u.stardust), rank: num(u.rank), posts: num(u.nPost), comments: num(u.nComment), favs: num(u.collectionCount) } : null;
-  me = n; if (u?.unViewedCount) setUnread(u.unViewedCount);
+  me = n; if (u?.unViewedCount) setUnread(u.unViewedCount); else if (!n) setUnread({}); // 退出登录后清掉 Dock / 图标上残留的未读数
   if (n && was !== n.id) { refreshImg(); }
   if (was !== n?.id) { navRefresh(); for (const k of ['me', 'msgs']) if (roots[k]) { roots[k] = null; if (cur === k) go(k); } }
 }

@@ -566,8 +566,26 @@ function need() { if (me) return true; sheet('登录后继续', h('div', {}, h('
 /* ───────── 组件 ───────── */
 let toastEl;
 function toast(m, act, fn) { toastEl?.remove(); const t = toastEl = h('div', { class: 'toast', role: 'status' }, h('span', {}, m), act && h('button', { onclick: () => { t.remove(); fn(); } }, act)); app.append(t); setTimeout(() => t.remove(), act ? 6000 : 2600); }
-let cfRedirecting = false;
+let cfRedirecting = false, cfVerifying = false;
+const pendingChallengeRetries = new Set();
 function startChallengeVerify(manual = false) {
+  if (PLATFORM === 'windows' || PLATFORM === 'mac') {
+    if (cfVerifying && !manual) return true;
+    if (!manual) {
+      if (document.hidden) return false;
+      try {
+        const last = Number(sessionStorage.getItem('nsx:cf_verify_at') || 0);
+        if (Date.now() - last < 12000) return false;
+      } catch { }
+    }
+    cfVerifying = true;
+    try { sessionStorage.setItem('nsx:cf_verify_at', String(Date.now())); } catch { }
+    const topPath = stack.at(-1)?.path || '';
+    const curPath = (topPath && topPath.startsWith('/')) ? topPath : '/';
+    toast('需要安全验证，已在独立窗口打开验证页…');
+    post({ type: 'cf-verify', path: curPath });
+    return true;
+  }
   if (cfRedirecting) return true;
   if (!manual) {
     if (document.hidden) return false;
@@ -609,8 +627,12 @@ const menu = (title, items) => { const ov = sheet(title, h('div', { class: 'card
 async function copy(t) { try { await navigator.clipboard.writeText(t); } catch { const a = h('textarea', { value: t, style: 'position:fixed;opacity:0' }); root.append(a); a.select(); document.execCommand('copy'); a.remove(); } toast('已复制'); }
 const spin = () => h('div', { class: 'spin', role: 'status', 'aria-label': '加载中' });
 function errBox(e, retry) {
-  if (e?.challenge) setTimeout(() => startChallengeVerify(false), 60);
-  return h('div', { class: 'err' }, h('div', {}, e.message || '出错了'), e.challenge ? btn('去完成验证', () => startChallengeVerify(true), 's') : e.login ? btn('登录', login, 's') : null, retry && btn('重试', retry, e.challenge ? 'g' : 's'), e.net && (PLATFORM === 'mac' || PLATFORM === 'windows') && btn('网络设置', () => post({ type: 'network' }), 'g'));
+  const el = h('div', { class: 'err' }, h('div', {}, e.message || '出错了'), e.challenge ? btn('去完成验证', () => startChallengeVerify(true), 's') : e.login ? btn('登录', login, 's') : null, retry && btn('重试', retry, e.challenge ? 'g' : 's'), e.net && (PLATFORM === 'mac' || PLATFORM === 'windows') && btn('网络设置', () => post({ type: 'network' }), 'g'));
+  if (e?.challenge) {
+    if (typeof retry === 'function') pendingChallengeRetries.add({ el, retry });
+    setTimeout(() => startChallengeVerify(false), 60);
+  }
+  return el;
 }
 function seg(opts, val, fn) { const el = h('div', { class: 'seg' }); const draw = () => el.replaceChildren(...opts.map(([k, t]) => h('button', { class: k === val ? 'on' : '', 'aria-pressed': String(k === val), onclick: () => { val = k; draw(); fn(k); } }, t))); draw(); return el; }
 function infinite(box, load, empty = '这里还没有内容') {
@@ -1904,5 +1926,31 @@ function fitRegions() {
 window.__nsx.regions = r => { regions = r; requestAnimationFrame(fitRegions); };
 window.__nsx.open = id => openHit(num(id));
 window.__nsx.compose = () => compose({}); window.__nsx.search = () => triggerSearch(); window.__nsx.settings = () => push(SettingsView()); window.__nsx.msgs = k => { go('msgs'); roots.msgs?.openKind?.(k || ''); }; window.__nsx.refresh = () => (roots[cur]?.refresh || (() => { }))();
+window.__nsx.cfClosed = () => { cfVerifying = false; };
+window.__nsx.cfVerified = () => {
+  cfVerifying = false;
+  cfRedirecting = false;
+  cfPausedUntil = 0;
+  warmPausedUntil = 0;
+  cfLog('recovered', { path: stack.at(-1)?.path || location.pathname, status: 200 });
+  toast('安全验证已通过，正在刷新当前页面…');
+  let retried = 0;
+  for (const item of [...pendingChallengeRetries]) {
+    pendingChallengeRetries.delete(item);
+    if (item.el?.isConnected && typeof item.retry === 'function') {
+      retried++;
+      try { item.retry(); } catch { }
+    }
+  }
+  if (!retried) {
+    const topView = stack.at(-1);
+    if (topView && typeof topView.refresh === 'function') {
+      try { topView.refresh(); } catch { }
+    } else if (roots[cur] && typeof roots[cur].refresh === 'function') {
+      try { roots[cur].refresh(); } catch { }
+    }
+  }
+  setTimeout(() => { if (!document.hidden) poll(true); }, 600);
+};
 if (document.documentElement) boot(); else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); boot(); } }).observe(document, { childList: true });
 })();

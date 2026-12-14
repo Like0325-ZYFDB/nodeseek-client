@@ -49,7 +49,68 @@ async function testNet(c) {
     return sni === 'encrypted' ? '✓ 连接成功，域名已加密（ECH 生效）。' : '连接成功，但 ECH 没有生效：这个 DoH 服务没有提供 NodeSeek 的 ECH 配置。';
   } catch (e) { return (c.on ? '✗ 连接失败。请检查 DoH 地址，或关闭加密直连。' : '已关闭加密直连，但当前网络仍无法连接 NodeSeek。') + '\n' + e.message; }
 }
-let netWin;
+let netWin, cfWin = null;
+function openChallengeWin(targetPath) {
+  if (cfWin && !cfWin.isDestroyed()) {
+    if (cfWin.isMinimized()) cfWin.restore();
+    cfWin.show();
+    cfWin.focus();
+    return;
+  }
+  const safePath = (typeof targetPath === 'string' && targetPath.startsWith('/') && !targetPath.startsWith('//')) ? targetPath : '/';
+  const targetUrl = new URL(safePath, HOME).href;
+  const opts = {
+    width: 540,
+    height: 640,
+    minWidth: 420,
+    minHeight: 520,
+    title: '安全验证 · NodeSeek',
+    parent: MAC ? undefined : win || undefined,
+    autoHideMenuBar: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#101411' : '#f3f5f2',
+    ...(MAC ? {} : { icon: path.join(__dirname, 'build/icon.png') }),
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
+  };
+  if (win && !win.isDestroyed()) {
+    const b = win.getBounds();
+    opts.x = Math.round(b.x + (b.width - opts.width) / 2);
+    opts.y = Math.round(b.y + (b.height - opts.height) / 2);
+  }
+  cfWin = new BrowserWindow(opts);
+  let verified = false, checking = false;
+  const checkPass = async () => {
+    if (verified || checking || !cfWin || cfWin.isDestroyed()) return;
+    checking = true;
+    try {
+      const u = cfWin.webContents.getURL();
+      if (/^https:\/\/(www\.)?nodeseek\.com\//.test(u)) {
+        const ok = await cfWin.webContents.executeJavaScript('Boolean(document.querySelector("#nsk-body"))', true);
+        if (ok) {
+          verified = true;
+          clearInterval(pollTimer);
+          const w = cfWin;
+          cfWin = null;
+          if (w && !w.isDestroyed()) w.close();
+          if (win && !win.isDestroyed()) win.webContents.send('nsx-cmd', 'cfVerified');
+        }
+      }
+    } catch { }
+    finally { checking = false; }
+  };
+  const pollTimer = setInterval(checkPass, 800);
+  cfWin.webContents.on('did-finish-load', checkPass);
+  cfWin.webContents.on('did-navigate', checkPass);
+  cfWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (url && /^https:\/\/([\w-]+\.)?(nodeseek\.com|cloudflare\.com)\//.test(url)) return { action: 'allow' };
+    return { action: 'deny' };
+  });
+  cfWin.on('closed', () => {
+    clearInterval(pollTimer);
+    cfWin = null;
+    if (!verified && win && !win.isDestroyed()) win.webContents.send('nsx-cmd', 'cfClosed');
+  });
+  cfWin.loadURL(targetUrl);
+}
 function openNet() {
   if (netWin) return netWin.focus();
   netWin = new BrowserWindow({ width: 520, height: 500, resizable: false, minimizable: false, maximizable: false, title: '网络设置', parent: MAC ? undefined : win || undefined, autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'network-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
@@ -145,6 +206,7 @@ ipcMain.on('nsx', (e, m) => {
   }
   if (m.type === 'open') external(m.url);
   if (m.type === 'network') openNet();
+  if (m.type === 'cf-verify') openChallengeWin(m.path);
   if (m.type === 'zoom') setZoom(ZS.includes(Number(m.v)) ? Number(m.v) : 1);
   if (m.type === 'cflog') {
     try {
@@ -170,7 +232,7 @@ ipcMain.on('nsx', (e, m) => {
   }
 });
 app.on('second-instance', showWin);
-app.on('before-quit', () => { quitting = true; if (tray && !tray.isDestroyed()) tray.destroy(); });
+app.on('before-quit', () => { quitting = true; if (cfWin && !cfWin.isDestroyed()) cfWin.destroy(); if (tray && !tray.isDestroyed()) tray.destroy(); });
 app.on('activate', () => { if (win) win.show(); else create(); });
 app.on('window-all-closed', () => { if (!MAC) app.quit(); });
 app.whenReady().then(async () => {

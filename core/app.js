@@ -601,7 +601,7 @@ function PostView({ id, page: pg = 1, floor, title }) {
   }
   // 同帖楼层链接：原地跳转
   wrap.addEventListener('click', e => { const a = e.target.closest?.('a[href]'); if (!a) return; const m = safeUrl(a.href)?.pathname.match(/^\/post-(\d+)/); if (m && +m[1] === id && /^#\d+$/.test(new URL(a.href).hash)) { e.preventDefault(); e.stopPropagation(); gotoFloor(+new URL(a.href).hash.slice(1)); } });
-  const opBtn = ib('user', '只看楼主', () => { onlyOp = !onlyOp; opBtn.classList.toggle('on', onlyOp); for (const el of wrap.querySelectorAll('.fl')) el.hidden = !visible(el._f); toast(onlyOp ? '只看楼主' : '显示全部回复'); });
+  const opBtn = ib('user', '只看楼主', () => { onlyOp = !onlyOp; opBtn.classList.toggle('on', onlyOp); for (const el of wrap.querySelectorAll('.fl')) if (el._f) el.hidden = !visible(el._f); toast(onlyOp ? '只看楼主' : '显示全部回复'); });
   const url = location.origin + '/post-' + id + '-1';
   const hTitle = h('h1', { class: 'fade' }, title || ''); box.addEventListener('scroll', () => hTitle.classList.toggle('show', box.scrollTop > hd.offsetHeight), { passive: true });
   const v = makeView({ title: title || '帖子', path: '/post-' + id + '-' + pg, head: head(hTitle, [opBtn, ib('refresh', '刷新', () => start(1)), ib('more', '更多', () => menu('更多', [['link', '复制链接', () => copy(url)], ['hash', '跳到最后一页', () => info && start(info.pages).then(() => { box.scrollTop = box.scrollHeight; })], ['globe', '在官网打开（投票、管理等）', () => openOfficial('/post-' + id + '-' + hi)], ['ext', '用系统浏览器打开', () => post({ type: 'open', url }) ]]))]),

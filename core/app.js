@@ -46,7 +46,31 @@ const btn = (t, fn, cls = '') => h('button', { class: 'btn ' + cls, onclick: fn 
 const num = v => parseInt(String(v ?? '').replace(/[^\d-]/g, ''), 10) || 0;
 const short = n => n >= 10000 ? (n / 10000).toFixed(n >= 1e5 ? 0 : 1) + '万' : String(n);
 const txt = e => e ? e.textContent.trim() : '';
-const avatar = (uid, cls = '') => h('img', { class: 'av ' + cls, src: '/avatar/' + uid + '.png', loading: 'lazy', alt: '', onerror() { this.style.visibility = 'hidden'; } });
+const avatar = (uid, cls = '') => {
+  const base = '/avatar/' + uid + '.png';
+  return h('img', {
+    class: 'av ' + cls,
+    src: base,
+    'data-av-src': base,
+    loading: 'lazy',
+    alt: '',
+    onload() { this.style.visibility = ''; delete this.dataset.avFail; },
+    onerror() { this.dataset.avFail = '1'; this.style.visibility = 'hidden'; }
+  });
+};
+function reloadFailedAvatars() {
+  if (!root || Date.now() < cfPausedUntil) return;
+  const stamp = Date.now();
+  for (const img of root.querySelectorAll('img.av')) {
+    const failed = img.dataset.avFail === '1' || img.style.visibility === 'hidden' || (img.complete && img.naturalWidth === 0);
+    if (!failed) continue;
+    const base = img.dataset.avSrc || (img.getAttribute('src') || '').split('?')[0];
+    if (!base) continue;
+    delete img.dataset.avFail;
+    img.style.visibility = '';
+    img.src = base + '?_r=' + stamp;
+  }
+}
 function ago(v) {
   const t = new Date(v); if (isNaN(t)) return String(v || '');
   const s = (Date.now() - t) / 1000;
@@ -378,7 +402,7 @@ async function raw(path, o = {}) {
   const mit = r.headers.get('cf-mitigated') || '';
   if (mit === 'challenge') { tripCfPause('challenge', { path, status: r.status, mitigated: mit }); throw new Err('需要先完成安全验证', { challenge: true }); }
   if (r.ok) {
-    if (cfPausedUntil) { cfPausedUntil = 0; cfLog('recovered', { path, status: r.status }); }
+    if (cfPausedUntil) { cfPausedUntil = 0; cfLog('recovered', { path, status: r.status }); setTimeout(reloadFailedAvatars, 150); }
     lastOkAt = Date.now();
   }
   return r;
@@ -1086,6 +1110,7 @@ function FeedView() {
       setFeedCache(cacheKey, r);
       if (inf.list.childElementCount) silentMerge(r);
       else inf.list.replaceChildren(...applyFirstPage(r));
+      reloadFailedAvatars();
     } catch { }
     finally { revalidating = false; }
   }
@@ -1936,6 +1961,7 @@ window.__nsx.cfVerified = silent => {
   warmPausedUntil = 0;
   cfLog('recovered', { path: stack.at(-1)?.path || location.pathname, status: 200 });
   toast(silent ? '安全验证已自动通过' : '安全验证已通过，正在刷新当前页面…');
+  reloadFailedAvatars();
   let retried = 0;
   for (const item of [...pendingChallengeRetries]) {
     pendingChallengeRetries.delete(item);

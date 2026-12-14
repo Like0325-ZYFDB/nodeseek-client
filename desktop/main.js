@@ -100,7 +100,7 @@ function openChallengeWin(targetPath, manual = false) {
     }
   };
   cfRevealNow = reveal;
-  const revealTimer = manual ? null : setTimeout(reveal, 4500);
+  const revealTimer = manual ? null : setTimeout(reveal, 10000);
   const checkPass = async () => {
     if (verified || checking || !cfWin || cfWin.isDestroyed()) return;
     checking = true;

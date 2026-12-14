@@ -565,7 +565,7 @@ function need() { if (me) return true; sheet('登录后继续', h('div', {}, h('
 
 /* ───────── 组件 ───────── */
 let toastEl;
-function toast(m, act, fn) { toastEl?.remove(); const t = toastEl = h('div', { class: 'toast', role: 'status' }, h('span', {}, m), act && h('button', { onclick: () => { t.remove(); fn(); } }, act)); app.append(t); setTimeout(() => t.remove(), act ? 6000 : 2600); }
+function toast(m, act, fn, ms) { toastEl?.remove(); const t = toastEl = h('div', { class: 'toast', role: 'status' }, h('span', {}, m), act && h('button', { onclick: () => { t.remove(); fn(); } }, act)); app.append(t); setTimeout(() => t.remove(), ms || (act ? 6000 : 2600)); }
 let cfRedirecting = false, cfVerifying = false;
 const pendingChallengeRetries = new Set();
 function startChallengeVerify(manual = false) {
@@ -583,7 +583,7 @@ function startChallengeVerify(manual = false) {
     const topPath = stack.at(-1)?.path || '';
     const curPath = (topPath && topPath.startsWith('/')) ? topPath : '/';
     if (manual) toast('已打开安全验证窗口…');
-    else toast('正在后台安全验证…', '显示窗口', () => startChallengeVerify(true));
+    else toast('正在后台安全验证…', '显示窗口', () => startChallengeVerify(true), 10500);
     post({ type: 'cf-verify', path: curPath, manual: Boolean(manual) });
     return true;
   }

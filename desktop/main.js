@@ -49,12 +49,14 @@ async function testNet(c) {
     return sni === 'encrypted' ? '✓ 连接成功，域名已加密（ECH 生效）。' : '连接成功，但 ECH 没有生效：这个 DoH 服务没有提供 NodeSeek 的 ECH 配置。';
   } catch (e) { return (c.on ? '✗ 连接失败。请检查 DoH 地址，或关闭加密直连。' : '已关闭加密直连，但当前网络仍无法连接 NodeSeek。') + '\n' + e.message; }
 }
-let netWin, cfWin = null;
-function openChallengeWin(targetPath) {
+let netWin, cfWin = null, cfRevealNow = null;
+function openChallengeWin(targetPath, manual = false) {
   if (cfWin && !cfWin.isDestroyed()) {
-    if (cfWin.isMinimized()) cfWin.restore();
-    cfWin.show();
-    cfWin.focus();
+    if (manual && cfRevealNow) cfRevealNow();
+    else if (cfWin.isVisible()) {
+      if (cfWin.isMinimized()) cfWin.restore();
+      cfWin.focus();
+    }
     return;
   }
   const safePath = (typeof targetPath === 'string' && targetPath.startsWith('/') && !targetPath.startsWith('//')) ? targetPath : '/';
@@ -64,12 +66,13 @@ function openChallengeWin(targetPath) {
     height: 640,
     minWidth: 420,
     minHeight: 520,
+    show: Boolean(manual),
     title: '安全验证 · NodeSeek',
     parent: MAC ? undefined : win || undefined,
     autoHideMenuBar: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#101411' : '#f3f5f2',
     ...(MAC ? {} : { icon: path.join(__dirname, 'build/icon.png') }),
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false }
   };
   if (win && !win.isDestroyed()) {
     const b = win.getBounds();
@@ -77,7 +80,27 @@ function openChallengeWin(targetPath) {
     opts.y = Math.round(b.y + (b.height - opts.height) / 2);
   }
   cfWin = new BrowserWindow(opts);
-  let verified = false, checking = false;
+  let verified = false, checking = false, revealed = Boolean(manual);
+  const reveal = () => {
+    if (verified || !cfWin || cfWin.isDestroyed()) return;
+    clearTimeout(revealTimer);
+    if (!revealed) {
+      revealed = true;
+      if (win && !win.isDestroyed()) {
+        const b = win.getBounds();
+        cfWin.setPosition(Math.round(b.x + (b.width - opts.width) / 2), Math.round(b.y + (b.height - opts.height) / 2));
+      }
+      cfWin.show();
+      cfWin.focus();
+      if (win && !win.isDestroyed()) win.webContents.send('nsx-cmd', 'cfRevealed');
+    } else {
+      if (cfWin.isMinimized()) cfWin.restore();
+      cfWin.show();
+      cfWin.focus();
+    }
+  };
+  cfRevealNow = reveal;
+  const revealTimer = manual ? null : setTimeout(reveal, 4500);
   const checkPass = async () => {
     if (verified || checking || !cfWin || cfWin.isDestroyed()) return;
     checking = true;
@@ -87,17 +110,20 @@ function openChallengeWin(targetPath) {
         const ok = await cfWin.webContents.executeJavaScript('Boolean(document.querySelector("#nsk-body"))', true);
         if (ok) {
           verified = true;
+          clearTimeout(revealTimer);
           clearInterval(pollTimer);
+          cfRevealNow = null;
+          const wasSilent = !revealed;
           const w = cfWin;
           cfWin = null;
           if (w && !w.isDestroyed()) w.close();
-          if (win && !win.isDestroyed()) win.webContents.send('nsx-cmd', 'cfVerified');
+          if (win && !win.isDestroyed()) win.webContents.send('nsx-cmd', 'cfVerified', wasSilent);
         }
       }
     } catch { }
     finally { checking = false; }
   };
-  const pollTimer = setInterval(checkPass, 800);
+  const pollTimer = setInterval(checkPass, 700);
   cfWin.webContents.on('did-finish-load', checkPass);
   cfWin.webContents.on('did-navigate', checkPass);
   cfWin.webContents.setWindowOpenHandler(({ url }) => {
@@ -105,7 +131,9 @@ function openChallengeWin(targetPath) {
     return { action: 'deny' };
   });
   cfWin.on('closed', () => {
+    clearTimeout(revealTimer);
     clearInterval(pollTimer);
+    cfRevealNow = null;
     cfWin = null;
     if (!verified && win && !win.isDestroyed()) win.webContents.send('nsx-cmd', 'cfClosed');
   });
@@ -206,7 +234,7 @@ ipcMain.on('nsx', (e, m) => {
   }
   if (m.type === 'open') external(m.url);
   if (m.type === 'network') openNet();
-  if (m.type === 'cf-verify') openChallengeWin(m.path);
+  if (m.type === 'cf-verify') openChallengeWin(m.path, Boolean(m.manual));
   if (m.type === 'zoom') setZoom(ZS.includes(Number(m.v)) ? Number(m.v) : 1);
   if (m.type === 'cflog') {
     try {

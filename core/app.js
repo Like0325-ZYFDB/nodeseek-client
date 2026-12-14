@@ -582,8 +582,9 @@ function startChallengeVerify(manual = false) {
     try { sessionStorage.setItem('nsx:cf_verify_at', String(Date.now())); } catch { }
     const topPath = stack.at(-1)?.path || '';
     const curPath = (topPath && topPath.startsWith('/')) ? topPath : '/';
-    toast('需要安全验证，已在独立窗口打开验证页…');
-    post({ type: 'cf-verify', path: curPath });
+    if (manual) toast('已打开安全验证窗口…');
+    else toast('正在后台安全验证…', '显示窗口', () => startChallengeVerify(true));
+    post({ type: 'cf-verify', path: curPath, manual: Boolean(manual) });
     return true;
   }
   if (cfRedirecting) return true;
@@ -1927,13 +1928,14 @@ window.__nsx.regions = r => { regions = r; requestAnimationFrame(fitRegions); };
 window.__nsx.open = id => openHit(num(id));
 window.__nsx.compose = () => compose({}); window.__nsx.search = () => triggerSearch(); window.__nsx.settings = () => push(SettingsView()); window.__nsx.msgs = k => { go('msgs'); roots.msgs?.openKind?.(k || ''); }; window.__nsx.refresh = () => (roots[cur]?.refresh || (() => { }))();
 window.__nsx.cfClosed = () => { cfVerifying = false; };
-window.__nsx.cfVerified = () => {
+window.__nsx.cfRevealed = () => { toast('需要手动确认，请在验证窗口完成安全验证'); };
+window.__nsx.cfVerified = silent => {
   cfVerifying = false;
   cfRedirecting = false;
   cfPausedUntil = 0;
   warmPausedUntil = 0;
   cfLog('recovered', { path: stack.at(-1)?.path || location.pathname, status: 200 });
-  toast('安全验证已通过，正在刷新当前页面…');
+  toast(silent ? '安全验证已自动通过' : '安全验证已通过，正在刷新当前页面…');
   let retried = 0;
   for (const item of [...pendingChallengeRetries]) {
     pendingChallengeRetries.delete(item);

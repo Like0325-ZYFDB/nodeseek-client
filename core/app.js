@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 if (window.top !== window || window.__nsx || !/^((www\.)?(nodeseek|nodeimage)\.com|([\w-]+\.)?seek\.li)$/.test(location.hostname)) return;
-window.__nsx = { v: '1.2.7' };
+window.__nsx = { v: '1.3.0' };
 let ZOOM = 1; window.__nsx.zoom = z => { ZOOM = +z || 1; };
 const ON_IMG = /nodeimage\.com$/.test(location.hostname);
 const calls = new Map(); let callId = 0;
@@ -26,7 +26,7 @@ const I = {
   img: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01', code: 'M8 7l-5 5 5 5M16 7l5 5-5 5', list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
   smile: 'M12 21a9 9 0 100-18 9 9 0 000 18M8.500 14.500s1 2 3.500 2 3.500-2 3.500-2M9 9.500h.01M15 9.500h.01', cal: 'M4 6h16v15H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
   gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 9a2 2 0 100-4 2 2 0 000 4M8 19a2 2 0 100-4 2 2 0 000 4', clock: 'M12 21a9 9 0 100-18 9 9 0 000 18M12 7v5l3 2',
-  ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', chev: 'M9 5l7 7-7 7', bolt: 'M13 2L4 14h7l-1 8 9-12h-7z', ban: 'M12 21a9 9 0 100-18 9 9 0 000 18M6 6l12 12', mail: 'M3 5h18v14H3zM3 7l9 6 9-6', award: 'M12 14a6 6 0 100-12 6 6 0 000 12M8 13l-2 9 6-3 6 3-2-9', bold: 'M7 4h6a4 4 0 010 8H7zM7 12h7a4 4 0 010 8H7z', globe: 'M12 21a9 9 0 100-18 9 9 0 000 18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', hash: 'M4 9h16M4 15h16M10 3L8 21M16 3l-2 18'
+  ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', chev: 'M9 5l7 7-7 7', bolt: 'M13 2L4 14h7l-1 8 9-12h-7z', ban: 'M12 21a9 9 0 100-18 9 9 0 000 18M6 6l12 12', trash: 'M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5', mail: 'M3 5h18v14H3zM3 7l9 6 9-6', award: 'M12 14a6 6 0 100-12 6 6 0 000 12M8 13l-2 9 6-3 6 3-2-9', bold: 'M7 4h6a4 4 0 010 8H7zM7 12h7a4 4 0 010 8H7z', globe: 'M12 21a9 9 0 100-18 9 9 0 000 18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', hash: 'M4 9h16M4 15h16M10 3L8 21M16 3l-2 18'
 };
 function add(e, c) { for (const x of c.flat(9)) if (x != null && x !== false) e.append(x); return e; }
 function h(tag, p, ...c) {
@@ -56,7 +56,7 @@ const store = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem('nsx:' + k)); return v ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('nsx:' + k, JSON.stringify(v)); } catch { } }
 };
-const S = Object.assign({ theme: 'auto', fs: 16, sort: 'replyTime', words: '', users: '', notify: true, pins: false, hl: '', watch: '', quick: '', hideLock: false, compress: true, notes: {} }, store.get('settings', {}));
+const S = Object.assign({ theme: 'auto', fs: 16, sort: 'replyTime', words: '', users: '', notify: true, pins: false, hl: '', watch: '', quick: '', hideLock: false, compress: true, lv: true, dense: false, notes: {} }, store.get('settings', {}));
 const saveS = () => store.set('settings', S);
 /* 首页：官网的 / 就是「新评论」排序，而且有约 20 秒缓存，比带参数的地址快 1 秒左右 */
 const homePath = () => S.sort === 'replyTime' ? '/' : '/?sortBy=' + S.sort;
@@ -111,7 +111,7 @@ function useCSS(target, css) { try { target.adoptedStyleSheets = [...target.adop
 const dark = matchMedia('(prefers-color-scheme: dark)');
 function theme() {
   const d = S.theme === 'dark' || (S.theme === 'auto' && dark.matches);
-  host.toggleAttribute('dark', d); host.style.setProperty('--fs', S.fs + 'px'); post({ type: 'theme', dark: d, mode: S.theme });
+  host.toggleAttribute('dark', d); host.toggleAttribute('dense', S.dense); host.toggleAttribute('nolv', !S.lv); host.style.setProperty('--fs', S.fs + 'px'); post({ type: 'theme', dark: d, mode: S.theme });
   document.documentElement?.style.setProperty('background', d ? '#101411' : '#f3f5f2', 'important');
 }
 dark.addEventListener('change', theme);
@@ -512,19 +512,55 @@ function BoardsView() {
     h('div', { class: 'sec' }, '社区'), h('div', { class: 'boards', style: 'padding-top:0' }, b('award', '推荐阅读', () => go('award')), b('mail', '论坛邮箱', openMail), b('search', '搜索', () => go('search')), b('star', '幸运抽奖', () => openOfficial('/lucky')), b('ban', '管理记录', () => openOfficial('/ruling')), b('link', '合作商家', () => openOfficial('/providers')), b('globe', '友站链接', () => openOfficial('/friends'))));
   return { head: head('版块', ib('search', '搜索', () => go('search')), true), body };
 }
+let searchedAt = 0; // 官网搜索约 2 秒只许一次，超过会报「访问太频繁」：翻页、切换排序时等够再发
 function SearchView() {
-  const box = h('div', { class: 'scroll' }), inp = h('input', { class: 'in', type: 'search', placeholder: '搜索帖子或用户', enterkeyhint: 'search', 'aria-label': '搜索', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); run(inp.value); } } }); let kind = 'post';
+  const box = h('div', { class: 'scroll' }), inp = h('input', { class: 'in', type: 'search', placeholder: '搜索帖子或用户', enterkeyhint: 'search', 'aria-label': '搜索', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); run(inp.value); } } }); let kind = 'post', sort = S.sort, gen = 0;
+  const sorts = seg([['replyTime', '新评论'], ['postTime', '新帖子']], sort, v => { sort = v; run(inp.value); });
   const recent = () => { const l = store.get('searches', []); box.replaceChildren(l.length ? h('div', {}, h('div', { class: 'sec' }, '最近搜索', h('button', { style: 'margin-left:auto;color:var(--faint)', onclick: () => { store.set('searches', []); recent(); } }, '清空')), h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;padding:4px 16px' }, l.map(q => h('button', { class: 'chip', onclick: () => run(q) }, q)))) : h('div', { class: 'foot' }, '输入关键词，按回车搜索')); };
   function run(q) {
-    q = (q || '').trim(); inp.value = q; if (!q) return recent(); inp.blur(); store.set('searches', [q, ...store.get('searches', []).filter(x => x !== q)].slice(0, 12));
+    q = (q || '').trim(); inp.value = q; const g = ++gen; if (!q) return recent(); inp.blur(); store.set('searches', [q, ...store.get('searches', []).filter(x => x !== q)].slice(0, 12));
     if (kind === 'post' && !me) return void box.replaceChildren(h('div', { class: 'err' }, '站内搜索需要登录', btn('登录', login), btn('用 Google 搜索', () => window.open('https://www.google.com/search?q=' + encodeURIComponent('site:www.nodeseek.com ' + q), '_blank', 'noopener'), 'g')));
     const inf = infinite(box, async n => {
-      if (kind === 'user') { const j = await api('/api/account/find/' + encodeURIComponent(q)); return { items: (j.memberList || []).map(m => h('button', { class: 'row', onclick: () => push(SpaceView(m.member_id), true) }, avatar(m.member_id), h('div', { class: 'grow' }, h('div', { class: 't' }, m.member_name), h('div', { class: 'm' }, 'Lv ' + level(num(m.coin)), m.bio)))), more: false }; }
-      const r = parseFeed(await page('/search?q=' + encodeURIComponent(q) + '&page=' + n)); return { items: r.list.filter(p => !hiddenBy(p)).map(row), more: r.more };
+      if (kind === 'user') { const j = await api('/api/account/find/' + encodeURIComponent(q)); return { items: (j.memberList || []).map(m => h('button', { class: 'row', onclick: () => push(SpaceView(m.member_id), true) }, avatar(m.member_id), h('div', { class: 'grow' }, h('div', { class: 't' }, m.member_name), h('div', { class: 'm' }, lvTag(rankOf(m)), m.bio)))), more: false }; }
+      while (g === gen && Date.now() - searchedAt < 2100) await new Promise(r => setTimeout(r, 2100 - (Date.now() - searchedAt)));
+      if (g !== gen) return { items: [], more: false }; searchedAt = Date.now();
+      const r = parseFeed(await page('/search?q=' + encodeURIComponent(q) + '&sortBy=' + sort + '&page=' + n)); return { items: r.list.filter(p => !hiddenBy(p)).map(row), more: r.more };
     }, '没有找到相关内容'); box.replaceChildren(...inf.els);
   }
   recent();
-  return { run, onshow: () => { if (isWide()) inp.focus(); }, head: h('div', { class: 'head', style: 'gap:10px' }, ib('back', '返回', () => go('feed')), inp), body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' }, h('div', { style: 'padding:8px 16px;background:var(--card)' }, seg([['post', '帖子'], ['user', '用户']], kind, v => { kind = v; run(inp.value); })), box) };
+  return { run, onshow: () => { if (isWide()) inp.focus(); }, head: h('div', { class: 'head', style: 'gap:10px' }, ib('back', '返回', () => go('feed')), inp), body: h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' }, h('div', { style: 'padding:8px 16px;background:var(--card);display:flex;justify-content:space-between;gap:8px' }, seg([['post', '帖子'], ['user', '用户']], kind, v => { kind = v; sorts.hidden = v === 'user'; run(inp.value); }), sorts), box) };
+}
+
+/* ───────── 用户等级 ───────── */
+/* 帖子页面自带的数据里没有等级，只能按 UID 查 getInfo。节奏参考 NodeSeek X、NodeSeek Pro 等脚本：
+   楼层滚到屏幕里才查，没轮到就滚走的不查；最多同时查 2 个，一个人一天查一次；
+   被限流或要求安全验证时停 5 分钟，不弹提示，不影响看帖 */
+const level = c => { let l = 0; while (l < 6 && c >= 100 * (l + 1) ** 2) l++; return l; };
+const rankOf = u => u.rank == null ? level(num(u.coin)) : num(u.rank);
+const lvTag = (n, p) => h('span', { class: 'lv l' + Math.max(0, Math.min(6, n)), ...p }, 'Lv' + n);
+const people = new Map(store.get('people', [])), LV_DAY = 864e5; // UID → [等级, 查询时间, 注册时间, 主题, 评论, 鸡腿]，等级 -1 表示查不到这个人
+const keepPerson = (uid, u) => remember(people, 'people', uid, u ? [rankOf(u), Date.now(), +new Date(u.created_at) || 0, num(u.nPost), num(u.nComment), num(u.coin)] : [-1, Date.now()], 800);
+const lvWant = new Set(), lvBusy = new Set(); let lvHold = 0;
+const lvIO = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) lvWant.add(e.target); else lvWant.delete(e.target); lvPump(); });
+function lvDraw(slot, uid, p) {
+  if (p[0] < 0) return slot.replaceChildren();
+  const info = [p[2] && '注册 ' + Math.floor((Date.now() - p[2]) / LV_DAY) + ' 天', '主题 ' + p[3], '评论 ' + p[4], '鸡腿 ' + p[5]].filter(Boolean).join(' · ');
+  slot.replaceChildren(lvTag(p[0], { title: info, onclick: () => toast('Lv' + p[0] + ' · ' + info, '主页', () => push(SpaceView(uid))) }));
+}
+/* row：用来判断是否在屏幕里的楼层头；slot：名字后面放等级的位置 */
+function lvWatch(row, slot, uid) {
+  if (!uid) return; const p = me?.id === uid ? [level(me.coin), Infinity, 0, me.posts, me.comments, me.coin] : people.get(uid);
+  if (p) lvDraw(slot, uid, p); if (!p || Date.now() - p[1] > LV_DAY) { row._lv = slot; row._uid = uid; lvIO.observe(row); }
+}
+function lvPump() {
+  for (const el of lvWant) { const p = people.get(el._uid); if (p && Date.now() - p[1] <= LV_DAY) { lvDraw(el._lv, el._uid, p); lvIO.unobserve(el); lvWant.delete(el); } }
+  if (!S.lv || Date.now() < lvHold) return;
+  for (const { _uid: uid } of lvWant) {
+    if (lvBusy.size > 1) break; if (lvBusy.has(uid)) continue; lvBusy.add(uid);
+    raw('/api/account/getInfo/' + uid).then(async r => { const j = await r.json(); if (!r.ok || (!j.detail && j.message)) throw 0; keepPerson(uid, j.detail); })
+      .catch(e => { const t = e?.net ? 3e4 : 3e5; lvHold = Date.now() + t; setTimeout(lvPump, t + 99); })
+      .finally(() => setTimeout(() => { lvBusy.delete(uid); lvPump(); }, 150));
+  }
 }
 
 /* ───────── 帖子详情 ───────── */
@@ -592,12 +628,12 @@ function PostView({ id, page: pg = 1, floor, title }) {
   }
   function floorEl(f) {
     const act = (kind, i, c, on, label) => { const n = num(f.m[c]); const b = h('button', { class: 'act' + (f.m[on] ? ' on' : ''), title: label, 'aria-label': label, onclick: () => react(f, kind, b) }, ico(i, 17, f.m[on]), n || ''); return b; };
-    const mine = me && me.id === f.uid;
+    const mine = me && me.id === f.uid, lv = h('span');
     const el = h('div', { class: 'fl', 'data-floor': f.floor }, 
-      h('div', { class: 'fh' }, h('button', { onclick: () => push(SpaceView(f.uid)), 'aria-label': f.name }, avatar(f.uid)), h('div', { class: 'grow' }, h('div', {}, h('span', { class: 'n', onclick: () => push(SpaceView(f.uid)) }, f.name), note(f.name), info && f.uid === info.op && !f.tags.includes('楼主') && h('span', { class: 'tag' }, '楼主'), f.tags.map(t => h('span', { class: 'tag' }, t)), f.pin && h('span', { class: 'tag' }, '置顶'), f.hot && h('span', { class: 'tag hot' }, '热')), h('div', { class: 'd', title: f.time }, ago(f.time), f.edited && h('span', { title: f.edited }, ' · 已编辑'))), h('button', { class: 'no', title: '复制楼层链接', onclick: () => copy(location.origin + '/post-' + id + '-' + Math.max(1, Math.ceil(f.floor / 10)) + '#' + f.floor) }, '#' + f.floor)),
+      h('div', { class: 'fh' }, h('button', { onclick: () => push(SpaceView(f.uid)), 'aria-label': f.name }, avatar(f.uid)), h('div', { class: 'grow' }, h('div', {}, h('span', { class: 'n', onclick: () => push(SpaceView(f.uid)) }, f.name), lv, note(f.name), info && f.uid === info.op && !f.tags.includes('楼主') && h('span', { class: 'tag' }, '楼主'), f.tags.map(t => h('span', { class: 'tag' }, t)), f.pin && h('span', { class: 'tag' }, '置顶'), f.hot && h('span', { class: 'tag hot' }, '热')), h('div', { class: 'd', title: f.time }, ago(f.time), f.edited && h('span', { title: f.edited }, ' · 已编辑'))), h('button', { class: 'no', title: '复制楼层链接', onclick: () => copy(location.origin + '/post-' + id + '-' + Math.max(1, Math.ceil(f.floor / 10)) + '#' + f.floor) }, '#' + f.floor)),
       hlBody(f.body ? content(f.body) : markdown(f.m.markdown)),
       h('div', { class: 'acts' }, act('upvote', 'up', 'upvoteCount', 'upvoted', '点赞'), act('like', 'leg', 'likeCount', 'liked', '投喂鸡腿'), act('dislike', 'down', 'dislikeCount', 'disliked', '反对'), h('button', { class: 'act', onclick: () => reply(f) }, ico('chat', 17), '回复'), h('button', { class: 'act', onclick: () => reply(f, true) }, ico('quote', 17), '引用'), mine && f.m.markdown != null && h('button', { class: 'act', onclick: () => compose({ edit: f.floor === 0 ? { post: id, rank: info.rank } : { comment: f.cid }, title: info.title, text: f.m.markdown, done: () => start(Math.max(1, Math.ceil(f.floor / 10)), f.floor) }) }, ico('edit', 17), '编辑')));
-    el._f = f; return el;
+    el._f = f; lvWatch(el.firstChild, lv, f.uid); return el;
   }
   // 同帖楼层链接：原地跳转
   wrap.addEventListener('click', e => { const a = e.target.closest?.('a[href]'); if (!a) return; const m = safeUrl(a.href)?.pathname.match(/^\/post-(\d+)/); if (m && +m[1] === id && /^#\d+$/.test(new URL(a.href).hash)) { e.preventDefault(); e.stopPropagation(); gotoFloor(+new URL(a.href).hash.slice(1)); } });
@@ -693,7 +729,6 @@ function ChatView(uid, name) {
 }
 
 /* ───────── 用户 ───────── */
-const level = c => { let l = 0; while (l < 6 && c >= 100 * (l + 1) ** 2) l++; return l; };
 const li = (i, t, v, fn) => h('button', { class: 'li', onclick: fn }, ico(i), t, h('span', { class: 'v' }, v, ico('chev', 16)));
 function ListView(title, load, empty) { const box = h('div', { class: 'scroll' }), w = h('div', { class: 'narrow' }); const inf = infinite(box, load, empty); add(w, inf.els); box.append(w); pull(box, inf.reset); return makeView({ title, path: location.pathname, head: head(title), body: box }); }
 const userPosts = (uid, k) => async n => { const j = await api('/api/content/' + (k === 'c' ? 'list-comments' : 'list-discussions') + '?uid=' + uid + '&page=' + n), a = (k === 'c' ? j.comments : j.discussions) || []; return { items: a.map(r => row({ id: r.post_id, title: r.title, floor: k === 'c' ? r.floor_id : null, excerpt: r.text && new DOMParser().parseFromString(r.text, 'text/html').body.textContent.trim(), meta: k === 'c' ? '#' + r.floor_id : null })), more: a.length >= 15 }; };
@@ -702,21 +737,26 @@ function SpaceView(uid) {
   const box = h('div', { class: 'scroll' }), w = h('div', { class: 'narrow' }, spin()); box.append(w); const t = h('h1', {}, '用户主页');
   async function load() {
     try {
-      const u = (await api('/api/account/getInfo/' + uid + '?readme=1')).detail; t.textContent = u.member_name; let followed = !!u.followed; const own = me?.id === uid;
+      const u = (await api('/api/account/getInfo/' + uid + '?readme=1')).detail; t.textContent = u.member_name; keepPerson(uid, u); let followed = !!u.followed; const own = me?.id === uid;
       const fb = btn(followed ? '已关注' : '关注', async () => { if (!need()) return; try { await api(followed ? '/api/fans/del' : '/api/fans/add', { followed_member_id: uid }); followed = !followed; fb.textContent = followed ? '已关注' : '关注'; fb.className = 'btn ' + (followed ? 'g' : ''); } catch (e) { oops(e); } }, followed ? 'g' : '');
       let kind = 'd'; const lists = h('div'); const draw = () => { const inf = infinite(box, userPosts(uid, kind)); lists.replaceChildren(...inf.els); };
-      w.replaceChildren(); add(w, [h('div', { class: 'card' }, h('div', { style: 'display:flex;gap:15px;align-items:center' }, avatar(uid, 'l'), h('div', { class: 'grow' }, h('div', { style: 'font-size:20px;font-weight:700' }, u.member_name, h('span', { class: 'tag' }, 'Lv ' + level(num(u.coin)))), h('div', { class: 'hint' }, 'UID ' + uid + (u.created_at ? ' · ' + ago(u.created_at) + '加入' : '')))), u.bio && h('p', { style: 'margin:12px 0 0' }, u.bio), h('div', { class: 'st' }, [['鸡腿', u.coin], ['星辰', u.stardust], ['主题', u.nPost], ['评论', u.nComment]].map(([a, b]) => h('div', {}, h('b', {}, num(b)), h('span', {}, a)))), !own && h('div', { style: 'display:flex;gap:10px;margin-top:16px' }, fb, btn('私信', () => need() && push(ChatView(uid, u.member_name)), 's'), btn('更多', () => menu(u.member_name, [['edit', noteOf(u.member_name) ? '修改备注' : '添加备注', () => { const i = h('input', { class: 'in', maxlength: 12, placeholder: '会显示在对方名字旁边，留空则删除', value: noteOf(u.member_name) }); const q = sheet('用户备注', h('div', { style: 'display:grid;gap:12px' }, i, btn('保存', () => { const x = i.value.trim(); if (x) S.notes[u.member_name] = x; else delete S.notes[u.member_name]; saveS(); q.close(); toast('已保存'); }, 'big'))); }], ['ban', '屏蔽此用户', async () => { if (!need()) return; if (await ask('屏蔽 ' + u.member_name, '屏蔽后不再显示对方的帖子和回复，可在官网设置中取消。', '屏蔽')) try { await api('/api/block-list/add', { block_member_name: u.member_name }); S.users = (S.users + ' ' + u.member_name).trim(); saveS(); toast('已屏蔽'); } catch (e) { oops(e); } }], ['star', '转赠星辰（官网）', () => openOfficial('/space/' + uid)], ['link', '复制主页链接', () => copy(location.origin + '/space/' + uid)]]), 'g'))), u.readme && h('div', { class: 'card' }, markdown(u.readme)), h('div', { style: 'padding:4px 16px 10px' }, seg([['d', '主题'], ['c', '评论']], kind, k => { kind = k; draw(); })), lists]); draw();
+      w.replaceChildren(); add(w, [h('div', { class: 'card' }, h('div', { style: 'display:flex;gap:15px;align-items:center' }, avatar(uid, 'l'), h('div', { class: 'grow' }, h('div', { style: 'font-size:20px;font-weight:700' }, u.member_name, lvTag(rankOf(u))), h('div', { class: 'hint' }, 'UID ' + uid + (u.created_at ? ' · ' + ago(u.created_at) + '加入' : '')))), u.bio && h('p', { style: 'margin:12px 0 0' }, u.bio), h('div', { class: 'st' }, [['鸡腿', u.coin], ['星辰', u.stardust], ['主题', u.nPost], ['评论', u.nComment]].map(([a, b]) => h('div', {}, h('b', {}, num(b)), h('span', {}, a)))), !own && h('div', { style: 'display:flex;gap:10px;margin-top:16px' }, fb, btn('私信', () => need() && push(ChatView(uid, u.member_name)), 's'), btn('更多', () => menu(u.member_name, [['edit', noteOf(u.member_name) ? '修改备注' : '添加备注', () => { const i = h('input', { class: 'in', maxlength: 12, placeholder: '会显示在对方名字旁边，留空则删除', value: noteOf(u.member_name) }); const q = sheet('用户备注', h('div', { style: 'display:grid;gap:12px' }, i, btn('保存', () => { const x = i.value.trim(); if (x) S.notes[u.member_name] = x; else delete S.notes[u.member_name]; saveS(); q.close(); toast('已保存'); }, 'big'))); }], ['ban', '屏蔽此用户', async () => { if (!need()) return; if (await ask('屏蔽 ' + u.member_name, '屏蔽后不再显示对方的帖子和回复，可在官网设置中取消。', '屏蔽')) try { await api('/api/block-list/add', { block_member_name: u.member_name }); S.users = (S.users + ' ' + u.member_name).trim(); saveS(); toast('已屏蔽'); } catch (e) { oops(e); } }], ['star', '转赠星辰（官网）', () => openOfficial('/space/' + uid)], ['link', '复制主页链接', () => copy(location.origin + '/space/' + uid)]]), 'g'))), u.readme && h('div', { class: 'card' }, markdown(u.readme)), h('div', { style: 'padding:4px 16px 10px' }, seg([['d', '主题'], ['c', '评论']], kind, k => { kind = k; draw(); })), lists]); draw();
     } catch (e) { w.replaceChildren(errBox(e, load)); }
   }
   load(); return makeView({ title: '用户主页', path: '/space/' + uid, head: head(t), body: box });
 }
+async function clearHistory() {
+  if (!await ask('清除浏览记录', '已读标记、阅读位置和浏览历史会被清除，不影响你的账号。', '清除')) return;
+  for (const m of [reads, places, people]) m.clear(); history_ = []; for (const k of ['reads', 'places', 'history', 'people']) localStorage.removeItem('nsx:' + k);
+  if (cur === 'me') go('me', true); else roots.me = null; toast('已清除');
+}
 function MeView() {
   const box = h('div', { class: 'scroll' });
-  const local = () => h('div', { class: 'card f' }, li('clock', '浏览历史', history_.length, () => push(ListView('浏览历史', async () => ({ items: history_.map(x => row({ id: x.id, title: x.title, uid: x.uid, cat: x.cat, meta: ago(x.at) })), more: false }), '还没有浏览记录'))), li('bolt', '关键词提醒', hitNew() ? h('i', { class: 'bdg' }, hitNew()) : '', () => push(WatchView())), li('gear', '软件设置', '', () => push(SettingsView())));
+  const local = () => h('div', { class: 'card f' }, li('clock', '浏览历史', history_.length, () => push(ListView('浏览历史', async () => ({ items: history_.map(x => row({ id: x.id, title: x.title, uid: x.uid, cat: x.cat, meta: ago(x.at) })), more: false }), '还没有浏览记录'))), li('trash', '清除浏览记录', '', clearHistory), li('bolt', '关键词提醒', hitNew() ? h('i', { class: 'bdg' }, hitNew()) : '', () => push(WatchView())), li('gear', '软件设置', '', () => push(SettingsView())));
   function draw() {
     if (!me) return box.replaceChildren(h('div', { class: 'card', style: 'text-align:center' }, h('div', { style: 'font-size:18px;font-weight:700' }, '欢迎来到 NodeSeek'), h('p', { class: 'hint' }, '登录后可以发帖、回复、签到和收消息'), btn('登录', login, 'big'), h('div', { style: 'height:10px' }), btn('注册', () => location.assign('/register.html'), 's big')), local());
     const l = level(me.coin), a = 100 * l * l, b = 100 * (l + 1) ** 2, att = h('span', {}, '查询中'), prog = h('div', { class: 'hint', style: 'margin-top:10px' });
-    box.replaceChildren(h('div', { class: 'card' }, h('button', { style: 'display:flex;gap:15px;align-items:center;text-align:left;width:100%', onclick: () => push(SpaceView(me.id)) }, avatar(me.id, 'l'), h('div', { class: 'grow' }, h('div', { style: 'font-size:20px;font-weight:700' }, me.name, h('span', { class: 'tag' }, 'Lv ' + l)), h('div', { class: 'hint' }, 'UID ' + me.id)), ico('chev')), h('div', { class: 'st' }, [['鸡腿', me.coin], ['星辰', me.stardust], ['主题', me.posts], ['评论', me.comments]].map(([x, y]) => h('div', {}, h('b', {}, y), h('span', {}, x)))), h('div', { class: 'pg', style: 'margin-top:16px' }, h('i', { style: 'width:' + (l >= 6 ? 100 : Math.max(0, Math.min(100, (me.coin - a) / (b - a) * 100))) + '%' })), h('div', { class: 'hint' }, l >= 6 ? '已达最高等级' : '距离 Lv ' + (l + 1) + ' 还差 ' + (b - me.coin) + ' 个鸡腿'), prog),
+    box.replaceChildren(h('div', { class: 'card' }, h('button', { style: 'display:flex;gap:15px;align-items:center;text-align:left;width:100%', onclick: () => push(SpaceView(me.id)) }, avatar(me.id, 'l'), h('div', { class: 'grow' }, h('div', { style: 'font-size:20px;font-weight:700' }, me.name, lvTag(l)), h('div', { class: 'hint' }, 'UID ' + me.id)), ico('chev')), h('div', { class: 'st' }, [['鸡腿', me.coin], ['星辰', me.stardust], ['主题', me.posts], ['评论', me.comments]].map(([x, y]) => h('div', {}, h('b', {}, y), h('span', {}, x)))), h('div', { class: 'pg', style: 'margin-top:16px' }, h('i', { style: 'width:' + (l >= 6 ? 100 : Math.max(0, Math.min(100, (me.coin - a) / (b - a) * 100))) + '%' })), h('div', { class: 'hint' }, l >= 6 ? '已达最高等级' : '距离 Lv ' + (l + 1) + ' 还差 ' + (b - me.coin) + ' 个鸡腿'), prog),
       h('div', { class: 'card f' }, li('cal', '每日签到', att, attend)),
       h('div', { class: 'card f' }, li('mail', '论坛邮箱', 'seek.li', openMail)),
       h('div', { class: 'card f' }, li('star', '我的收藏', me.favs || '', () => push(ListView('我的收藏', collections))), li('edit', '我的主题', me.posts, () => push(ListView('我的主题', userPosts(me.id, 'd')))), li('chat', '我的评论', me.comments, () => push(ListView('我的评论', userPosts(me.id, 'c')))), li('leg', '鸡腿记录', '', () => push(ListView('鸡腿记录', async n => { const j = await api('/api/account/credit/page-' + n), d = j.data || []; return { items: d.map(r => h('div', { class: 'li', style: 'background:var(--card)' }, h('div', {}, String(r[2]), h('div', { class: 'hint' }, ago(r[3]))), h('span', { class: 'v' }, h('b', { style: 'color:' + (r[0] > 0 ? 'var(--ac)' : 'var(--red)') }, (r[0] > 0 ? '+' : '') + r[0]), ' 余 ' + r[1]))), more: d.length > 0 && n < Math.ceil(num(j.total) / 20) }; })))),
@@ -733,15 +773,15 @@ function MeView() {
   return { head: head('我的', ib('gear', '设置', () => push(SettingsView())), true), body: box };
 }
 function SettingsView() {
-  const line = (t, c) => h('div', { class: 'li' }, t, h('span', { class: 'v' }, c));
+  const line = (t, c) => h('div', { class: 'li ln' }, t, h('span', { class: 'v' }, c));
   const sw = h('button', { class: 'sw' + (S.notify ? ' on' : ''), role: 'switch', 'aria-checked': String(S.notify), 'aria-label': '新消息提醒', onclick: () => { S.notify = !S.notify; saveS(); sw.classList.toggle('on', S.notify); sw.setAttribute('aria-checked', S.notify); postUnread(); } });
-  const tog = k => { const b = h('button', { class: 'sw' + (S[k] ? ' on' : ''), role: 'switch', 'aria-checked': String(S[k]), onclick: () => { S[k] = !S[k]; saveS(); b.classList.toggle('on', S[k]); b.setAttribute('aria-checked', S[k]); } }); return b; };
+  const tog = (k, fn) => { const b = h('button', { class: 'sw' + (S[k] ? ' on' : ''), role: 'switch', 'aria-checked': String(S[k]), onclick: () => { S[k] = !S[k]; saveS(); b.classList.toggle('on', S[k]); b.setAttribute('aria-checked', S[k]); fn?.(); } }); return b; };
   const imgLine = h('div'); const drawImg = () => imgLine.replaceChildren(imgOn ? li('img', 'NodeImage 图床', '已连接', () => menu('NodeImage 图床', [['grid', '查看上传历史', () => imgHistory()], ['x', '断开连接', async () => { await native('img.forget').catch(() => { }); imgOn = false; drawImg(); }]])) : li('img', 'NodeImage 图床', '未连接', () => connectImg())); drawImg(); refreshImg().then(drawImg);
   const fld = (k, ph) => h('textarea', { class: 'in', style: 'height:76px;padding:10px 14px;resize:none', placeholder: ph, value: S[k], oninput: e => { S[k] = e.target.value; saveS(); } });
-  const b = h('div', { class: 'scroll' }, h('div', { class: 'narrow' }, h('div', { class: 'card f' }, line('外观', seg([['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']], S.theme, v => { S.theme = v; saveS(); theme(); })), line('正文字号', seg([[14, '小'], [16, '标准'], [18, '大'], [20, '特大']], S.fs, v => { S.fs = v; saveS(); theme(); })), (PLATFORM === 'mac' || PLATFORM === 'windows') && line('界面缩放', seg([[0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%']], ZOOM, v => post({ type: 'zoom', v }))), PLATFORM === 'ios' ? line('图标显示未读数', sw) : PLATFORM !== 'android' && line('新消息提醒', sw)),
-    h('div', { class: 'card f' }, line('上传前压缩图片并去除位置信息', tog('compress')), line('隐藏等级不够的帖子', tog('hideLock')), imgLine),
+  const b = h('div', { class: 'scroll' }, h('div', { class: 'narrow' }, h('div', { class: 'card f' }, line('外观', seg([['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']], S.theme, v => { S.theme = v; saveS(); theme(); })), line('正文字号', seg([[14, '小'], [16, '标准'], [18, '大'], [20, '特大']], S.fs, v => { S.fs = v; saveS(); theme(); })), line('排版', seg([[false, '标准'], [true, '紧凑']], S.dense, v => { S.dense = v; saveS(); theme(); })), (PLATFORM === 'mac' || PLATFORM === 'windows') && line('界面缩放', seg([[0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%']], ZOOM, v => post({ type: 'zoom', v }))), PLATFORM === 'ios' ? line('图标显示未读数', sw) : PLATFORM !== 'android' && line('新消息提醒', sw)),
+    h('div', { class: 'card f' }, line('上传前压缩图片并去除位置信息', tog('compress')), line('隐藏等级不够的帖子', tog('hideLock')), line('楼层里显示用户等级', tog('lv', () => { theme(); lvPump(); })), imgLine),
     h('div', { class: 'card' }, h('div', { style: 'font-weight:600;margin-bottom:8px' }, '屏蔽关键词'), fld('words', '标题包含这些词的帖子会隐藏，用空格分隔'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '屏蔽用户'), fld('users', '用户名，用空格分隔'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '关键词提醒'), fld('watch', '每行一个；同一行用空格隔开表示要同时包含。软件打开时，有新帖标题命中就会提醒'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '关键词高亮'), fld('hl', '每行一个，标题和正文里都会标出来'), h('div', { style: 'font-weight:600;margin:16px 0 8px' }, '快捷回复'), fld('quick', '每行一条')),
-    h('div', { class: 'card f' }, li('clock', '清除浏览记录', '', async () => { if (await ask('清除浏览记录', '已读标记、阅读位置和浏览历史会被清除，不影响你的账号。', '清除')) { reads.clear(); places.clear(); history_ = []; for (const k of ['reads', 'places', 'history']) localStorage.removeItem('nsx:' + k); roots.me = null; toast('已清除'); } }), (PLATFORM === 'mac' || PLATFORM === 'windows') && li('link', '网络设置', '加密直连（实验）', () => post({ type: 'network' })), li('globe', '打开官网版', '', () => openOfficial('/#official')), li('link', '备份设置', '复制到剪贴板', () => copy(JSON.stringify({ nodeseek: 1, settings: S }))), li('edit', '恢复设置', '', () => { const t = h('textarea', { class: 'in', style: 'height:130px;padding:12px' , placeholder: '粘贴备份内容' }); const q = sheet('恢复设置', h('div', { style: 'display:grid;gap:12px' }, t, btn('恢复', () => { try { const j = JSON.parse(t.value); const kind = v => v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v; if (j.nodeseek !== 1 || kind(j.settings) !== 'object') throw 0; for (const k of Object.keys(S)) if (k in j.settings && kind(j.settings[k]) === kind(S[k])) S[k] = j.settings[k]; saveS(); theme(); q.close(); toast('已恢复，重新打开软件后全部生效'); } catch { toast('备份内容不正确'); } }, 'big'))); }), REPO && li('refresh', '检查更新', 'v' + window.__nsx.v, async () => {
+    h('div', { class: 'card f' }, (PLATFORM === 'mac' || PLATFORM === 'windows') && li('link', '网络设置', '加密直连（实验）', () => post({ type: 'network' })), li('globe', '打开官网版', '', () => openOfficial('/#official')), li('link', '备份设置', '复制到剪贴板', () => copy(JSON.stringify({ nodeseek: 1, settings: S }))), li('edit', '恢复设置', '', () => { const t = h('textarea', { class: 'in', style: 'height:130px;padding:12px' , placeholder: '粘贴备份内容' }); const q = sheet('恢复设置', h('div', { style: 'display:grid;gap:12px' }, t, btn('恢复', () => { try { const j = JSON.parse(t.value); const kind = v => v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v; if (j.nodeseek !== 1 || kind(j.settings) !== 'object') throw 0; for (const k of Object.keys(S)) if (k in j.settings && kind(j.settings[k]) === kind(S[k])) S[k] = j.settings[k]; saveS(); theme(); q.close(); toast('已恢复，重新打开软件后全部生效'); } catch { toast('备份内容不正确'); } }, 'big'))); }), REPO && li('refresh', '检查更新', 'v' + window.__nsx.v, async () => {
         const url = 'https://github.com/' + REPO + '/releases/latest', num3 = v => String(v).replace(/^v/, '').split('.').reduce((x, n) => x * 1000 + num(n), 0);
         try { const j = await (await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { signal: AbortSignal.timeout(10000) })).json(); if (!j.tag_name) throw 0; if (num3(j.tag_name) > num3(window.__nsx.v)) { if (await ask('发现新版本 ' + j.tag_name, '前往下载页更新，设置和登录状态会保留。', '前往下载')) post({ type: 'open', url }); } else toast('已是最新版本'); } catch { post({ type: 'open', url }); }
       }), me && li('user', '账号设置与退出登录', '官网', () => openOfficial('/setting'))),

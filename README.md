@@ -6,13 +6,15 @@ Mac、Windows、iPhone（含 iPhone Duo）、安卓四端统一风格的 NodeSee
 
 - 版块、新评论/新帖排序、无限下拉、置顶收纳、新回复数提示
 - 楼层跳转、只看楼主、引用回复、续读位置、看图缩放与左右切换、Callout 提示框
+- 楼层里显示用户等级（Lv0–Lv6），鼠标悬停或点一下可看注册天数、主题、评论和鸡腿数，可在设置里关闭
+- 站内搜索可按新评论 / 新帖子排序
 - 发帖与回复：Markdown、表情、预览、自动存草稿
 - 图片上传：选图、粘贴、拖拽，自动压缩并去除位置信息，上传到 NodeImage
 - 论坛邮箱：内置官方 NS 邮箱（seek.li）
 - 消息（回复、@、私信）、收藏、手动签到、鸡腿记录、用户主页
 - 关键词提醒、高亮与屏蔽、用户备注、浏览历史、设置备份
 - Mac 与 Windows 可选「加密直连（实验）」：加密 DNS + ECH，默认关闭，DoH 地址由用户填写，不保证可用
-- 深色模式；宽屏三栏；iPhone Duo 分栏对齐折痕、外屏侧边导航
+- 深色模式；标准 / 紧凑两种排版；宽屏三栏；iPhone Duo 分栏对齐折痕、外屏侧边导航
 
 ## 安装
 
@@ -54,4 +56,4 @@ python3 scripts/iphone-sign.py
 
 ## 许可
 
-MIT。接口行为参考了 [chentyke/iNod](https://github.com/chentyke/iNod)（MIT）。
+MIT。接口行为参考了 [chentyke/iNod](https://github.com/chentyke/iNod)（MIT）；用户等级的查询方式参考了 [NodeSeek X](https://github.com/NodeSeekX/userscript) 的思路，代码是重新写的。

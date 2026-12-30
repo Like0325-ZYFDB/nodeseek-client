@@ -73,7 +73,7 @@ a{color:var(--ac);text-decoration:none}svg{display:block;flex:none}
 .sheet{background:var(--card);width:100%;max-height:88%;border-radius:22px 22px 0 0;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--sh);padding-bottom:var(--sab)}.sheet .sb{overflow:auto;padding:4px 18px 18px}.sheet h3{margin:0;font-size:17px;flex:1}.sh{display:flex;align-items:center;padding:12px 8px 8px 18px}
 @media(min-width:700px){.ov{align-items:center}.sheet{width:min(540px,92%);border-radius:20px}.sheet.w{width:min(780px,94%);height:min(680px,90%)}}
 .sheet.w{height:94%}.lb{background:#000d;align-items:center}.lb{touch-action:none;overflow:hidden}.lb img{max-width:100%;max-height:100%;object-fit:contain;transform-origin:center;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.toast{position:absolute;left:50%;bottom:calc(86px + var(--sab));transform:translateX(-50%);background:#222a25;color:#fff;border-radius:13px;padding:10px 16px;z-index:40;font-size:14px;max-width:86%;box-shadow:var(--sh);display:flex;gap:14px;align-items:center;animation:f .15s}.toast button{color:#7ee0ad;font-weight:600;white-space:nowrap}
+.toast{position:absolute;left:50%;bottom:calc(86px + var(--sab));transform:translateX(-50%);background:#222a25;color:#fff;border-radius:13px;padding:10px 16px;z-index:40;font-size:14px;width:max-content;max-width:86%;box-shadow:var(--sh);display:flex;gap:14px;align-items:center;animation:f .15s}.toast button{color:#7ee0ad;font-weight:600;white-space:nowrap}
 .in{width:100%;height:44px;border-radius:12px;background:var(--hover);padding:0 14px;font-size:16px}.in:focus,textarea:focus{box-shadow:inset 0 0 0 1.5px var(--ac)}select.in{appearance:none;-webkit-appearance:none}
 .ed{flex:1;min-height:0;display:flex;flex-direction:column;gap:9px;padding:2px 16px 14px}.ed textarea{flex:1;min-height:110px;resize:none;border-radius:12px;background:var(--hover);padding:12px 14px;font-size:16px;line-height:1.6}.ed .pv{flex:1;overflow:auto;background:var(--hover);border-radius:12px;padding:4px 14px 14px}
 .tb{display:flex;overflow-x:auto;scrollbar-width:none;flex:none}.tb .ib{flex:none}.stk{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));max-height:200px;overflow:auto;flex:none}.stk img{width:40px;height:40px;object-fit:contain}.stk button{padding:4px;display:grid;place-items:center}
@@ -107,3 +107,16 @@ mark{background:#ffe58a;color:#3b2f00;border-radius:4px;padding:0 2px}.tag.note{
 .skw{animation:skm 1.4s linear infinite;pointer-events:none}@keyframes skm{from{--sk:0px}to{--sk:200vw}}
 .skw .b{display:inline-block;flex:none;background:var(--hover) linear-gradient(90deg,var(--hover) 35%,var(--sk1) 50%,var(--hover) 65%) no-repeat;background-size:200vw 100%;background-position:calc(var(--sk) - 100vw - var(--x,0px)) 0}
 .row.sk{cursor:default}.skw .pin{color:var(--sub)}
+
+.ln{flex-wrap:wrap;row-gap:0} /* 设置里标签加分段按钮放不下时换行，不把标签挤成竖排 */
+/* 用户等级：描边样式，和「楼主」等填色标签区分开；:after 放大手机上的点按范围 */
+.lv{display:inline-block;color:var(--l);border:1px solid;border-radius:5px;padding:0 4px;margin-left:6px;font-size:11px;line-height:15px;font-weight:600}.row .m .lv{margin-left:0}
+.fh .lv{position:relative;cursor:pointer}.fh .lv:after{content:"";position:absolute;inset:-9px -5px}:host([nolv]) .fh .lv{display:none}
+.l0{--l:#6d766f}.l1{--l:#42718c}.l2{--l:#177a43}.l3{--l:#2c61b5}.l4{--l:#7a45c0}.l5{--l:#a8560a}.l6{--l:#c5322a}
+:host([dark]) .l0{--l:#939d96}:host([dark]) .l1{--l:#8bb4cc}:host([dark]) .l2{--l:#4fc388}:host([dark]) .l3{--l:#8db6f5}:host([dark]) .l4{--l:#c3a0f3}:host([dark]) .l5{--l:#eda55f}:host([dark]) .l6{--l:#f58a80}
+
+/* 紧凑排版：骨架屏保持原尺寸（要和原生启动画面对齐）；标题区只改上下间距，左右留给折叠屏的遮挡避让 */
+:host([dense]) .row:not(.sk){padding:8px 14px;gap:10px}:host([dense]) .row .t{font-size:15px;line-height:1.35}:host([dense]) .row .m{margin-top:2px;font-size:12px}
+:host([dense]) .row .av,:host([dense]) .fh .av{width:32px;height:32px;border-radius:9px}
+:host([dense]) .thead{padding-top:12px;padding-bottom:8px}:host([dense]) .thead h2{font-size:18px;margin-bottom:5px}
+:host([dense]) .fl{padding:10px 16px}:host([dense]) .pc{line-height:1.55;margin-top:6px}:host([dense]) .pc p{margin:.35em 0}:host([dense]) .acts{margin:3px 0 -5px -8px}:host([dense]) .act{height:30px;padding:0 8px}

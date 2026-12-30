@@ -8,7 +8,7 @@
   "author": "NodeSeek Client",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --mac --win"
+    "dist": "electron-builder --mac --win && rm -rf ../dist/desktop/mac"
   },
   "build": {
     "appId": "app.nodeseek.client.desktop",
